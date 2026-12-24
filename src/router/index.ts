@@ -188,6 +188,35 @@ const routes: RouteRecordRaw[] = [
         ],
       },
       {
+        path: '/actor',
+        name: 'Actor',
+        redirect: '/actor/profile',
+        meta: {
+          title: '演员管理',
+          icon: 'icon-user-group',
+        },
+        children: [
+          {
+            path: '/actor/profile',
+            name: 'ActorProfile',
+            component: () => import('@/views/actor/profile/index.vue'),
+            meta: {
+              title: '档案管理',
+              icon: 'icon-idcard',
+            },
+          },
+          {
+            path: '/actor/verify',
+            name: 'ActorVerify',
+            component: () => import('@/views/actor/verify/index.vue'),
+            meta: {
+              title: '核验管理',
+              icon: 'icon-safe',
+            },
+          },
+        ],
+      },
+      {
         path: '/settings',
         name: 'Settings',
         redirect: '/settings/work-hours',
