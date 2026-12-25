@@ -21,6 +21,16 @@
           <a-tag color="arcoblue" size="small">{{ queueRecords.length }} 条</a-tag>
         </div>
 
+        <a-input
+          v-model="actorKeyword"
+          class="queue-search"
+          placeholder="搜索演员姓名"
+          allow-clear
+          size="small"
+        >
+          <template #prefix><icon-search /></template>
+        </a-input>
+
         <div class="queue-tabs">
           <button
             v-for="tab in TABS"
@@ -44,17 +54,9 @@
             :class="{ active: currentRecord?.id === record.id }"
             @click="selectRecord(record)"
           >
-            <img class="qi-thumb" :src="record.materialThumb || record.photoUrl" :alt="record.materialName" />
             <div class="qi-body">
-              <div class="qi-name">{{ record.materialName || record.target }}</div>
-              <div class="qi-meta">
-                {{ record.actorName }}
-                <template v-if="record.reportRole">· {{ record.reportRole }}</template>
-              </div>
-              <div class="qi-foot">
-                <span class="qi-code">{{ materialCode(record) }}</span>
-                <span class="qi-time">{{ record.duration ? formatDuration(record.duration) : '' }}</span>
-              </div>
+              <div class="qi-name">{{ record.actorName }}</div>
+              <div class="qi-created">创建于 {{ createTimeText(record.submitTime) }}</div>
             </div>
             <a-tag
               size="small"
@@ -144,10 +146,6 @@
                   </div>
                 </div>
                 <div v-else class="cmp-empty">暂无素材画面</div>
-              </div>
-              <div class="cmp-caption">
-                <span>报备演员出镜画面</span>
-                <span class="cmp-src">画面来源:{{ currentRecord.materialName }}</span>
               </div>
             </div>
           </div>
@@ -288,7 +286,7 @@
     <!-- 原片预览 -->
     <a-modal
       v-model:visible="sourceVisible"
-      :title="currentRecord?.materialName ?? '原片'"
+      :title="materialDisplayName || '原片'"
       :width="720"
       :footer="false"
       unmount-on-close
@@ -363,6 +361,7 @@ import {
   IconPlayArrow,
   IconRight,
   IconSafe,
+  IconSearch,
   IconUndo,
   IconUpload,
   IconUser,
@@ -397,6 +396,7 @@ const TABS: { key: VerifyTabKey; label: string }[] = [
 ]
 
 const activeTab = ref<VerifyTabKey>('ALL')
+const actorKeyword = ref('')
 const batchCode = ref('')
 const currentRecord = ref<ActorVerifyRecord | null>(null)
 const activeKeyframeIndex = ref(0)
@@ -409,9 +409,16 @@ const batchRecords = computed(() => {
   return store.verifyRecords.filter((r) => r.batchCode === batchCode.value)
 })
 
-/** 队列数据:按状态筛选,默认按创建时间(submitTime)倒序 */
+/** 按演员姓名搜索结果 */
+const searchRecords = computed(() => {
+  const kw = actorKeyword.value.trim()
+  if (!kw) return batchRecords.value
+  return batchRecords.value.filter((r) => r.actorName.includes(kw))
+})
+
+/** 队列数据:按演员姓名和状态筛选,默认按创建时间(submitTime)倒序 */
 const queueRecords = computed(() => {
-  let list = batchRecords.value
+  let list = searchRecords.value
   if (activeTab.value !== 'ALL') {
     list = list.filter((r) => r.status === activeTab.value)
   }
@@ -420,17 +427,17 @@ const queueRecords = computed(() => {
 
 /** 各分组条数 */
 function tabCount(key: VerifyTabKey): number {
-  if (key === 'ALL') return batchRecords.value.length
-  return batchRecords.value.filter((r) => r.status === key).length
+  if (key === 'ALL') return searchRecords.value.length
+  return searchRecords.value.filter((r) => r.status === key).length
 }
 
 // ────────────────────────────── 详情 ──────────────────────────────
 
-/** 右侧比对列标题展示真实素材名称；非素材记录回退到附件名 */
+/** 右侧比对列标题展示素材列表中的素材名称 */
 const materialDisplayName = computed(() => {
   const r = currentRecord.value
   if (!r) return ''
-  return r.materialName || r.attachment || r.target || '素材名称'
+  return r.materialName || r.target || '素材名称'
 })
 
 /** 关键帧 */
@@ -506,8 +513,8 @@ watch(
   },
 )
 
-/** 切换筛选 tab 后，若当前选中记录不在筛选结果中，自动选中该分组第一条 */
-watch(activeTab, () => {
+/** 切换筛选 tab / 搜索演员姓名后，若当前选中记录不在筛选结果中，自动选中第一条 */
+watch([activeTab, actorKeyword], () => {
   if (currentRecord.value && queueRecords.value.some((r) => r.id === currentRecord.value?.id)) {
     return
   }
@@ -704,12 +711,6 @@ function openSourceModal() {
   sourceVisible.value = true
 }
 
-/** 素材编号(CL-xxx) */
-function materialCode(record: ActorVerifyRecord): string {
-  const num = (record.materialId ?? record.id).replace(/\D/g, '').slice(-3)
-  return `CL-${num.padStart(3, '0')}`
-}
-
 /** 秒 → mm:ss */
 function formatDuration(seconds?: number): string {
   if (!seconds) return '--:--'
@@ -729,6 +730,14 @@ function shortTime(text: string): string {
   const d = dayjs(text)
   if (!d.isValid()) return text
   return d.format('MM-DD HH:mm')
+}
+
+/** 列表创建时间 → YYYY-MM-DD HH:mm */
+function createTimeText(text: string): string {
+  if (!text) return '-'
+  const d = dayjs(text)
+  if (!d.isValid()) return text
+  return d.format('YYYY-MM-DD HH:mm')
 }
 
 onMounted(() => {
@@ -808,6 +817,10 @@ onMounted(() => {
     color: var(--color-text-1);
   }
 
+  .queue-search {
+    width: 100%;
+  }
+
   .queue-tabs {
     display: flex;
     gap: 2px;
@@ -852,7 +865,7 @@ onMounted(() => {
 
   .qi {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
     width: 100%;
     padding: 8px;
@@ -873,15 +886,7 @@ onMounted(() => {
     }
   }
 
-  .qi-thumb {
-    width: 40px;
-    height: 40px;
-    border-radius: 4px;
-    object-fit: cover;
-    background: var(--color-fill-2);
-    flex-shrink: 0;
-  }
-
+  
   .qi-body {
     flex: 1;
     min-width: 0;
@@ -896,20 +901,8 @@ onMounted(() => {
     white-space: nowrap;
   }
 
-  .qi-meta {
-    margin-top: 2px;
-    font-size: 12px;
-    color: var(--color-text-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .qi-foot {
-    margin-top: 2px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .qi-created {
+    margin-top: 3px;
     font-size: 11px;
     color: var(--color-text-4);
     font-family: Monaco, Consolas, monospace;

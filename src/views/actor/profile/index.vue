@@ -17,10 +17,6 @@
             查询
           </a-button>
           <a-button @click="handleReset">重置</a-button>
-          <a-button @click="handleExport">
-            <template #icon><IconDownload /></template>
-            导出
-          </a-button>
           <a-button type="primary" @click="openCreate">
             <template #icon><IconPlus /></template>
             新增演员
@@ -297,7 +293,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
-  IconDownload,
   IconEdit,
   IconFile,
   IconFileImage,
@@ -316,7 +311,7 @@ import {
   type ActorProfile,
   type ActorProfileQuery,
 } from '@/types/actor'
-import { csvCell, downloadBlob, downloadCsv } from '@/utils/csv'
+import { downloadBlob } from '@/utils/csv'
 import { fileExt, formatSize, isImageFile } from '@/utils/file'
 import {
   type AttachmentPreviewKind,
@@ -374,40 +369,6 @@ function handlePageChange(page: number) {
 function handlePageSizeChange(size: number) {
   pagination.pageSize = size
   pagination.current = 1
-}
-
-// ────────────────────────────── 导出 ──────────────────────────────
-
-/** 导出列定义 */
-const EXPORT_COLUMNS: { title: string; value: (p: ActorProfile) => string | number }[] = [
-  { title: '姓名', value: (p) => p.name },
-  { title: '艺名', value: (p) => p.stageName },
-  { title: '性别', value: (p) => p.gender },
-  { title: '手机号', value: (p) => p.phone },
-  { title: '电子邮箱', value: (p) => p.email },
-  { title: '身份证号', value: (p) => p.idCard },
-  { title: '出生日期', value: (p) => p.birthDate },
-  { title: '签约日期', value: (p) => p.signDate },
-  { title: '截止日期', value: (p) => p.endDate },
-  { title: '备注', value: (p) => p.remark },
-  // 多值用「、」拼接,不能用逗号 —— csvCell 只转义引号/逗号/换行,逗号会破坏 CSV 结构
-  { title: '附件', value: (p) => (p.attachments ?? []).map((a) => a.name).join('、') },
-]
-
-function handleExport() {
-  const list = filteredProfiles.value
-  if (!list.length) {
-    Message.warning('暂无可导出的数据')
-    return
-  }
-
-  const header = EXPORT_COLUMNS.map((c) => c.title)
-  const rows = list.map((p) => EXPORT_COLUMNS.map((c) => c.value(p)))
-  const content =
-    [header, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(',')).join('\n')
-
-  downloadCsv(`演员档案-${dayjs().format('YYYYMMDD')}.csv`, content)
-  Message.success(`已导出 ${list.length} 条记录`)
 }
 
 // ────────────────────────────── 档案抽屉 ──────────────────────────────
