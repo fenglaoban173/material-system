@@ -4,7 +4,6 @@
     <div class="page-head">
       <div class="head-left">
         <h2 class="page-title">核验队列</h2>
-        <span class="page-sub">对照报备参考照与素材关键帧,给出可追溯的人工结论</span>
       </div>
       <div class="head-right">
         <a-button type="primary" @click="openPushModal">
@@ -76,25 +75,13 @@
             <div>该批次暂无核验记录</div>
           </div>
         </div>
-
-        <div class="queue-foot">
-          <span class="lock-hint">
-            <icon-lock />
-            {{ lockedCount }} 条报备关系已锁定
-          </span>
-        </div>
       </aside>
 
       <!-- 中:核验详情 -->
       <section class="detail-panel">
         <template v-if="currentRecord">
           <div class="detail-head">
-            <div class="dh-top">
-              <span class="dh-code">{{ materialCode(currentRecord) }}</span>
-              <span class="dh-file">{{ currentRecord.materialName || currentRecord.attachment }}</span>
-            </div>
             <div class="dh-title-row">
-              <h3 class="dh-title">{{ currentRecord.materialName || currentRecord.target }}</h3>
               <div class="dh-actions">
                 <span class="dh-status">
                   <span class="dot" :class="`is-${currentRecord.status}`" />
@@ -110,9 +97,6 @@
               <span class="dh-meta-item">
                 <icon-user />
                 {{ currentRecord.actorName }}
-                <template v-if="currentRecord.reportRole">
-                  (报备角色:{{ currentRecord.reportRole }})
-                </template>
               </span>
               <span class="dh-meta-item">
                 <icon-clock-circle />
@@ -121,10 +105,6 @@
               <span class="dh-meta-item">
                 <icon-calendar />
                 提交于 {{ shortTime(currentRecord.submitTime) }}
-              </span>
-              <span class="dh-meta-item">
-                <icon-tag />
-                {{ ACTOR_VERIFY_TRIGGER_MAP[currentRecord.trigger] }}
               </span>
             </div>
           </div>
@@ -151,7 +131,7 @@
 
             <div class="cmp-cell">
               <div class="cmp-title">
-                素材出镜画面
+                <span class="cmp-name" :title="materialDisplayName">{{ materialDisplayName }}</span>
                 <span v-if="activeKeyframe" class="cmp-tag">关键帧 {{ formatClock(activeKeyframe.at) }}</span>
                 <span v-if="currentRecord.match" class="cmp-tag is-demo">演示画面</span>
               </div>
@@ -216,11 +196,6 @@
               <div class="ab-title">{{ assistTitle }}</div>
               <div class="ab-desc">{{ currentRecord.remark || '等待人工给出结论' }}</div>
             </div>
-          </div>
-
-          <div class="disclaimer">
-            <icon-info-circle />
-            系统辅助提示仅用于定位复核线索,不构成身份认定;请结合原片和审批记录作出人工结论。
           </div>
         </template>
 
@@ -373,19 +348,16 @@ import {
   IconCloseCircle,
   IconExclamationCircle,
   IconInfoCircle,
-  IconLock,
   IconPlayArrow,
   IconQuestionCircle,
   IconRight,
   IconSafe,
-  IconTag,
   IconUndo,
   IconUpload,
   IconUser,
 } from '@arco-design/web-vue/es/icon'
 import { useActorStore } from '@/stores/actor'
 import {
-  ACTOR_VERIFY_TRIGGER_MAP,
   actorVerifyStatusColor,
   actorVerifyStatusText,
   type ActorVerifyRecord,
@@ -453,12 +425,14 @@ function tabCount(key: 'ALL' | 'PENDING' | 'DONE'): number {
   return batchRecords.value.filter((r) => ['PASSED', 'REJECTED', 'INCONSISTENT'].includes(r.status)).length
 }
 
-/** 已锁定报备关系的条数 */
-const lockedCount = computed(
-  () => batchRecords.value.filter((r) => r.reportLocked).length,
-)
-
 // ────────────────────────────── 详情 ──────────────────────────────
+
+/** 右侧比对列标题展示真实素材名称；非素材记录回退到附件名 */
+const materialDisplayName = computed(() => {
+  const r = currentRecord.value
+  if (!r) return ''
+  return r.materialName || r.attachment || r.target || '素材名称'
+})
 
 /** 关键帧 */
 const keyframes = computed(() => currentRecord.value?.match?.keyframes ?? [])
@@ -755,11 +729,6 @@ onMounted(() => {
     color: var(--color-text-1);
   }
 
-  .page-sub {
-    font-size: 12px;
-    color: var(--color-text-3);
-  }
-
   .head-right {
     display: flex;
     align-items: center;
@@ -920,19 +889,6 @@ onMounted(() => {
       margin-bottom: 6px;
     }
   }
-
-  .queue-foot {
-    border-top: 1px dashed var(--color-neutral-3);
-    padding-top: 8px;
-  }
-
-  .lock-hint {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--color-text-4);
-  }
 }
 
 // ── 中:详情 ──
@@ -949,28 +905,11 @@ onMounted(() => {
     border-bottom: 1px solid var(--color-neutral-3);
   }
 
-  .dh-top {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--color-text-4);
-    font-family: Monaco, Consolas, monospace;
-  }
-
   .dh-title-row {
-    margin-top: 6px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 16px;
-  }
-
-  .dh-title {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--color-text-1);
   }
 
   .dh-actions {
@@ -1041,6 +980,17 @@ onMounted(() => {
     margin-bottom: 8px;
     // 固定标题行高,保证左右两个矩形顶端严格对齐
     min-height: 22px;
+
+    .cmp-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cmp-tag {
+      flex-shrink: 0;
+    }
   }
 
   .cmp-tag {
@@ -1286,15 +1236,6 @@ onMounted(() => {
     margin-top: 2px;
     font-size: 13px;
     color: var(--color-text-2);
-  }
-
-  .disclaimer {
-    margin-top: 12px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--color-text-4);
   }
 
   .detail-empty {
