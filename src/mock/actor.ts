@@ -2,6 +2,7 @@
 // 生成演员档案与核验记录,使用固定种子的伪随机数,保证每次刷新数据一致。
 
 import dayjs from 'dayjs'
+import { FACE_MATCH_ENGINE } from './face-match'
 import {
   ACTOR_VERIFY_TARGET_MAP,
   ACTOR_VERIFY_TYPE_LIST,
@@ -10,6 +11,8 @@ import {
   type ActorVerifyPriority,
   type ActorVerifyRecord,
   type ActorVerifyStatus,
+  type FaceKeyFrame,
+  type FaceMatchResult,
 } from '@/types/actor'
 
 /** 固定种子伪随机数(mulberry32) */
@@ -152,6 +155,55 @@ export function generateMockActorProfiles(count = ACTOR_SEEDS.length): ActorProf
   })
 }
 
+/** 演示记录的默认素材时长(秒): 224 秒 = 03:44, 关键帧落在 00:56 / 01:52 / 02:48 */
+const DEMO_MATCH_DURATION = 224
+
+/**
+ * 为已出结论的演示记录补充稳定的比对关键帧,
+ * 避免初始队列里的记录因没有 match 而缺失关键帧时间轴与演示画面。
+ * 核验中记录尚未生成结果,保持无关键帧状态。
+ */
+function buildDemoMatch(
+  status: ActorVerifyStatus,
+  index: number,
+  finishedAt: string,
+): FaceMatchResult | undefined {
+  if (status === 'VERIFYING') return undefined
+
+  const scores =
+    status === 'PASSED'
+      ? [0.86, 0.9, 0.88]
+      : status === 'INCONSISTENT'
+        ? [0.7, 0.66, 0.63]
+        : [0.38, 0.42, 0.35]
+
+  const keyframes: FaceKeyFrame[] = scores.map((score, i) => {
+    const matched = score >= 0.82
+    return {
+      at: (DEMO_MATCH_DURATION / 4) * (i + 1),
+      score,
+      faceDetected: true,
+      box: {
+        x: 38 + ((index * 3 + i * 5) % 10),
+        y: 24 + ((index * 2 + i * 3) % 8),
+        width: 22,
+        height: 30,
+      },
+      label: matched ? '与参考一致' : '未匹配参考照',
+    }
+  })
+
+  return {
+    score: Math.max(...scores),
+    faceDetected: true,
+    sampled: 30,
+    faces: 3,
+    keyframes,
+    engine: FACE_MATCH_ENGINE,
+    finishedAt,
+  }
+}
+
 /** 生成核验记录 */
 export function generateMockActorVerifyRecords(
   profiles: ActorProfile[],
@@ -215,6 +267,8 @@ export function generateMockActorVerifyRecords(
       reportLocked: true,
       batchCode: BATCH_CODES[i % BATCH_CODES.length],
       batchName: BATCH_NAMES[i % BATCH_CODES.length],
+      duration: status === 'VERIFYING' ? undefined : DEMO_MATCH_DURATION,
+      match: buildDemoMatch(status, i, submitTime),
     })
   }
 
