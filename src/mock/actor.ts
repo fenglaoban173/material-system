@@ -72,6 +72,16 @@ const SUBMITTERS = ['王春雷', '李经理', '张经理', '陈经理', '赵总�
 /** 核验人 */
 const VERIFIERS = ['王春雷', '陈经理', '赵审核', '钱审核']
 
+/** 核验批次编号 */
+export const BATCH_CODES = [
+  'PS-261218-03',
+  'PS-261222-01',
+  'PS-261225-02',
+]
+
+/** 核验批次名称 */
+export const BATCH_NAMES = ['冬季上新·口播组', '年货节·场景组', '新春代言·直播组']
+
 /**
  * 生成演员的演示附件。
  * 约 60% 是链接型(网盘链接转存),约 40% 是本地文件型。
@@ -193,6 +203,14 @@ export function generateMockActorVerifyRecords(
         : '',
       remark,
       attachment: `${actor.name}-${verifyType}.pdf`,
+      // 老的证件类核验记录:手动发起、无素材关联
+      trigger: 'DOCUMENT',
+      conclusion: done ? 'MANUAL' : 'AUTO',
+      photoUrl: actor.avatar,
+      reportRole: '素材出镜',
+      reportLocked: true,
+      batchCode: BATCH_CODES[i % BATCH_CODES.length],
+      batchName: BATCH_NAMES[i % BATCH_NAMES.length],
     })
   }
 

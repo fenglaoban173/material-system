@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import {
   type ActorProfile,
   type ActorProfileQuery,
+  type ActorVerifyConclusion,
   type ActorVerifyPayload,
   type ActorVerifyQuery,
   type ActorVerifyRecord,
@@ -26,11 +27,38 @@ export const useActorStore = defineStore('actor', () => {
   // Getters
   /** 核验记录统计(按核验状态) */
   const verifyRecordCount = computed(() => {
-    const map = { PENDING: 0, VERIFYING: 0, PASSED: 0, REJECTED: 0 } as Record<string, number>
+    const map = {
+      PENDING: 0,
+      VERIFYING: 0,
+      PASSED: 0,
+      REJECTED: 0,
+      INCONSISTENT: 0,
+      UNRESOLVED: 0,
+    } as Record<string, number>
     for (const r of verifyRecords.value) {
       map[r.status] = (map[r.status] ?? 0) + 1
     }
     return map
+  })
+
+  /** 待处理(待人工复核 + 核验中 + 无法判断) */
+  const pendingVerifyCount = computed(
+    () =>
+      verifyRecordCount.value.PENDING +
+      verifyRecordCount.value.VERIFYING +
+      verifyRecordCount.value.UNRESOLVED,
+  )
+
+  /** 核验批次(按批次编号归集) */
+  const verifyBatches = computed(() => {
+    const map = new Map<string, { code: string; name: string; count: number }>()
+    for (const r of verifyRecords.value) {
+      if (!r.batchCode) continue
+      const cur = map.get(r.batchCode)
+      if (cur) cur.count += 1
+      else map.set(r.batchCode, { code: r.batchCode, name: r.batchName ?? r.batchCode, count: 1 })
+    }
+    return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code))
   })
 
   /** 载入种子数据 */
@@ -78,6 +106,60 @@ export const useActorStore = defineStore('actor', () => {
     return [...list].sort((a, b) => (a.submitTime < b.submitTime ? 1 : -1))
   }
 
+  /**
+   * 新增核验记录。
+   * 幂等:同一 (素材, 演员) 已存在记录时不再新增,直接返回既有记录。
+   */
+  function addVerifyRecord(record: ActorVerifyRecord): ActorVerifyRecord {
+    if (record.materialId) {
+      const exist = verifyRecords.value.find(
+        (r) => r.materialId === record.materialId && r.actorId === record.actorId,
+      )
+      if (exist) return exist
+    }
+    verifyRecords.value.unshift(record)
+    return record
+  }
+
+  /**
+   * 更新核验记录。
+   * 原地改字段而不是替换数组元素 —— 页面持有的记录引用要能跟着一起变,
+   * 否则撤销结论后详情面板还显示着旧结论。
+   */
+  function updateVerifyRecord(id: string, patch: Partial<ActorVerifyRecord>) {
+    const record = verifyRecords.value.find((r) => r.id === id)
+    if (!record) return
+    Object.assign(record, patch)
+  }
+
+  /** 人工复核:写入结论并标记结论来源为人工 */
+  function reviewVerify(
+    id: string,
+    status: ActorVerifyPayload['status'],
+    remark: string,
+    verifier: string,
+    conclusion: ActorVerifyConclusion = 'MANUAL',
+  ) {
+    updateVerifyRecord(id, {
+      status,
+      remark,
+      verifier,
+      conclusion,
+      verifyTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+    })
+  }
+
+  /** 撤销结论:回到待人工复核 */
+  function revokeVerifyConclusion(id: string) {
+    updateVerifyRecord(id, {
+      status: 'PENDING',
+      remark: '',
+      verifier: '',
+      verifyTime: '',
+      conclusion: 'AUTO',
+    })
+  }
+
   /** 新增 / 编辑演员档案 */
   function saveProfile(profile: ActorProfile) {
     const next = { ...profile, updatedAt: dayjs().format('YYYY-MM-DD HH:mm:ss') }
@@ -119,6 +201,7 @@ export const useActorStore = defineStore('actor', () => {
     record.status = payload.status
     record.verifier = payload.verifier
     record.remark = payload.remark
+    record.conclusion = 'MANUAL'
     record.verifyTime = dayjs().format('YYYY-MM-DD HH:mm:ss')
   }
 
@@ -127,9 +210,15 @@ export const useActorStore = defineStore('actor', () => {
     verifyRecords,
     initialized,
     verifyRecordCount,
+    pendingVerifyCount,
+    verifyBatches,
     init,
     filterProfiles,
     filterVerifyRecords,
+    addVerifyRecord,
+    updateVerifyRecord,
+    reviewVerify,
+    revokeVerifyConclusion,
     saveProfile,
     putAttachmentFile,
     getAttachmentFile,

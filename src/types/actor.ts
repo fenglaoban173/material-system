@@ -3,22 +3,80 @@
 
 /** 演员核验状态 */
 export type ActorVerifyStatus =
-  | 'PENDING' // 待核验
+  | 'PENDING' // 待人工复核
   | 'VERIFYING' // 核验中
-  | 'PASSED' // 已通过
-  | 'REJECTED' // 已驳回
+  | 'PASSED' // 已确认一致
+  | 'REJECTED' // 疑似不符
+  | 'INCONSISTENT' // 不一致
+  | 'UNRESOLVED' // 无法判断
 
 /** 核验优先级 */
 export type ActorVerifyPriority = 'HIGH' | 'NORMAL'
+
+/** 核验触发方式 */
+export type ActorVerifyTrigger =
+  | 'FACE_MATCH' // 自动人像比对
+  | 'MANUAL' // 人工发起
+  | 'DOCUMENT' // 证件 / 资质核验
+
+/** 结论来源:自动比对辅助线索 / 人工复核 */
+export type ActorVerifyConclusion = 'AUTO' | 'MANUAL'
+
+/** 人像比对关键帧 */
+export interface FaceKeyFrame {
+  /** 时间点(秒) */
+  at: number
+  /** 该帧的最高相似度 0~1 */
+  score: number
+  /** 该帧是否检出人脸 */
+  faceDetected: boolean
+  /** 人脸框(相对画面的百分比,便于前端画框) */
+  box?: { x: number; y: number; width: number; height: number }
+  /** 画框标注文案,如「与参考一致」 */
+  label?: string
+}
+
+/** 人像比对结果 */
+export interface FaceMatchResult {
+  /** 最高相似度 0~1 */
+  score: number
+  /** 是否检出人脸(未检出 → 无法判断) */
+  faceDetected: boolean
+  /** 抽帧总数 */
+  sampled: number
+  /** 检出人脸的帧数 */
+  faces: number
+  /** 关键帧(可点击切换画面) */
+  keyframes: FaceKeyFrame[]
+  /** 比对引擎标识 */
+  engine: string
+  /** 比对完成时间 */
+  finishedAt: string
+}
 
 export const ACTOR_VERIFY_STATUS_MAP: Record<
   ActorVerifyStatus,
   { text: string; color: string }
 > = {
-  PENDING: { text: '待核验', color: 'orange' },
+  PENDING: { text: '待人工复核', color: 'orange' },
   VERIFYING: { text: '核验中', color: 'arcoblue' },
-  PASSED: { text: '已通过', color: 'green' },
-  REJECTED: { text: '已驳回', color: 'red' },
+  PASSED: { text: '已确认一致', color: 'green' },
+  REJECTED: { text: '疑似不符', color: 'red' },
+  INCONSISTENT: { text: '不一致', color: 'orangered' },
+  UNRESOLVED: { text: '无法判断', color: 'gray' },
+}
+
+/** 触发方式文案 */
+export const ACTOR_VERIFY_TRIGGER_MAP: Record<ActorVerifyTrigger, string> = {
+  FACE_MATCH: '自动人像比对',
+  MANUAL: '人工发起',
+  DOCUMENT: '证件核验',
+}
+
+/** 结论来源文案 */
+export const ACTOR_VERIFY_CONCLUSION_MAP: Record<ActorVerifyConclusion, string> = {
+  AUTO: '系统辅助',
+  MANUAL: '人工复核',
 }
 
 /** 核验状态文案(未知状态回退为原值) */
@@ -135,6 +193,32 @@ export interface ActorVerifyRecord {
   remark: string
   /** 附件名称 */
   attachment: string
+  /** 触发方式 */
+  trigger: ActorVerifyTrigger
+  /** 结论来源:自动比对辅助线索 / 人工复核 */
+  conclusion: ActorVerifyConclusion
+  /** 关联素材 ID */
+  materialId?: string
+  /** 素材名称 */
+  materialName?: string
+  /** 素材封面 */
+  materialThumb?: string
+  /** 素材视频地址 */
+  materialUrl?: string
+  /** 素材时长(秒) */
+  duration?: number
+  /** 报备参考照(演员档案主头像) */
+  photoUrl?: string
+  /** 报备角色,如「主播」 */
+  reportRole?: string
+  /** 报备关系是否已锁定(锁定后不可改绑定,防止绕过核验) */
+  reportLocked?: boolean
+  /** 批次编号 */
+  batchCode?: string
+  /** 批次名称 */
+  batchName?: string
+  /** 自动人像比对结果 */
+  match?: FaceMatchResult
 }
 
 /** 档案查询条件 */

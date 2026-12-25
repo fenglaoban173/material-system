@@ -1,498 +1,726 @@
 <template>
   <div class="actor-verify-page">
-    <!-- 指标卡 -->
-    <div class="stat-row">
-      <StatCard
-        icon="clock-circle"
-        theme="warning"
-        label="待核验"
-        :value="store.verifyRecordCount.PENDING ?? 0"
-        unit="条"
-        subtext="等待核验人处理"
-      />
-      <StatCard
-        icon="file"
-        theme="info"
-        label="核验中"
-        :value="store.verifyRecordCount.VERIFYING ?? 0"
-        unit="条"
-        subtext="已提交第三方渠道"
-      />
-      <StatCard
-        icon="check-circle"
-        theme="success"
-        label="已通过"
-        :value="store.verifyRecordCount.PASSED ?? 0"
-        unit="条"
-        subtext="核验材料归档"
-      />
-      <StatCard
-        icon="exclamation-circle"
-        theme="error"
-        label="已驳回"
-        :value="store.verifyRecordCount.REJECTED ?? 0"
-        unit="条"
-        subtext="需补充材料重新提交"
-      />
-    </div>
-
-    <!-- 筛选区 -->
-    <div class="filter-card">
-      <div class="filter-row">
-        <span class="filter-label">演员</span>
-        <a-input
-          v-model="filters.keyword"
-          placeholder="请输入演员姓名"
-          style="width: 180px;"
-          allow-clear
-        />
-
-        <span class="filter-label">核验类型</span>
-        <a-select v-model="filters.verifyType" placeholder="全部" style="width: 150px;" allow-clear>
-          <a-option v-for="item in ACTOR_VERIFY_TYPE_LIST" :key="item" :value="item">
-            {{ item }}
-          </a-option>
-        </a-select>
-
-        <span class="filter-label">核验状态</span>
-        <a-select v-model="filters.status" placeholder="全部" style="width: 130px;" allow-clear>
-          <a-option value="PENDING">待核验</a-option>
-          <a-option value="VERIFYING">核验中</a-option>
-          <a-option value="PASSED">已通过</a-option>
-          <a-option value="REJECTED">已驳回</a-option>
-        </a-select>
-
-        <span class="filter-label">提交人</span>
-        <a-select v-model="filters.submitter" placeholder="全部" style="width: 140px;" allow-clear>
-          <a-option v-for="item in SUBMITTER_OPTIONS" :key="item" :value="item">
-            {{ item }}
-          </a-option>
-        </a-select>
-
-        <div class="filter-actions">
-          <a-button type="primary" @click="handleSearch">
-            <template #icon><IconSearch /></template>
-            查询
-          </a-button>
-          <a-button @click="handleReset">重置</a-button>
-          <a-button @click="handleExport">
-            <template #icon><IconDownload /></template>
-            导出
-          </a-button>
-        </div>
+    <!-- 顶部:批次 + 操作 -->
+    <div class="page-head">
+      <div class="head-left">
+        <h2 class="page-title">核验队列</h2>
+        <span class="page-sub">对照报备参考照与素材关键帧,给出可追溯的人工结论</span>
+      </div>
+      <div class="head-right">
+        <a-button type="primary" @click="openPushModal">
+          <template #icon><IconUpload /></template>
+          模拟素材推送
+        </a-button>
       </div>
     </div>
 
-    <!-- 列表 -->
-    <div class="table-card">
-      <div class="table-toolbar">
-        <div class="toolbar-left">
-          <span class="section-title">核验记录</span>
-          <a-tag color="arcoblue" size="small">共 {{ total }} 条</a-tag>
+    <div class="workbench">
+      <!-- 左:核验队列 -->
+      <aside class="queue-panel">
+        <div class="queue-head">
+          <span class="queue-title">素材列表</span>
+          <a-tag color="arcoblue" size="small">{{ queueRecords.length }} 条</a-tag>
         </div>
-        <div class="toolbar-right">
-          <a-button size="small" @click="handleRefresh">
-            <template #icon><IconRefresh /></template>
-            刷新
-          </a-button>
+
+        <div class="queue-tabs">
+          <button
+            v-for="tab in TABS"
+            :key="tab.key"
+            type="button"
+            class="qt"
+            :class="{ active: activeTab === tab.key }"
+            @click="activeTab = tab.key"
+          >
+            {{ tab.label }}
+            <span class="qt-count">{{ tabCount(tab.key) }}</span>
+          </button>
         </div>
-      </div>
 
-      <a-table
-        :data="filteredRecords"
-        :pagination="pagination"
-        :scroll="{ x: 1545 }"
-        row-key="id"
-        @page-change="handlePageChange"
-        @page-size-change="handlePageSizeChange"
-      >
-        <template #columns>
-          <a-table-column title="演员" data-index="actorName" :width="110" fixed="left" />
+        <a-select v-model="sortBy" size="small" style="width: 100%; margin-bottom: 8px;">
+          <a-option value="PRIORITY">按优先级排序</a-option>
+          <a-option value="TIME">按提交时间排序</a-option>
+        </a-select>
 
-          <a-table-column title="核验类型" data-index="verifyType" :width="125">
-            <template #cell="{ record }">
-              <a-tag color="arcoblue" size="small" effect="plain">{{ record.verifyType }}</a-tag>
-            </template>
-          </a-table-column>
+        <div class="queue-list">
+          <button
+            v-for="record in queueRecords"
+            :key="record.id"
+            type="button"
+            class="qi"
+            :class="{ active: currentRecord?.id === record.id }"
+            @click="selectRecord(record)"
+          >
+            <img class="qi-thumb" :src="record.materialThumb || record.photoUrl" :alt="record.materialName" />
+            <div class="qi-body">
+              <div class="qi-name">{{ record.materialName || record.target }}</div>
+              <div class="qi-meta">
+                {{ record.actorName }}
+                <template v-if="record.reportRole">· {{ record.reportRole }}</template>
+              </div>
+              <div class="qi-foot">
+                <span class="qi-code">{{ materialCode(record) }}</span>
+                <span class="qi-time">{{ record.duration ? formatDuration(record.duration) : '' }}</span>
+              </div>
+            </div>
+            <a-tag
+              size="small"
+              :color="actorVerifyStatusColor(record.status)"
+              class="qi-status"
+            >
+              {{ actorVerifyStatusText(record.status) }}
+            </a-tag>
+          </button>
 
-          <a-table-column title="核验对象" data-index="target" :width="135" />
-
-          <a-table-column title="优先级" :width="90">
-            <template #cell="{ record }">
-              <a-tag v-if="record.priority === 'HIGH'" color="red" size="small">高</a-tag>
-              <span v-else class="muted">普通</span>
-            </template>
-          </a-table-column>
-
-          <a-table-column title="状态" :width="95">
-            <template #cell="{ record }">
-              <a-tag :color="actorVerifyStatusColor(record.status)" size="small">
-                {{ actorVerifyStatusText(record.status) }}
-              </a-tag>
-            </template>
-          </a-table-column>
-
-          <a-table-column title="提交人" data-index="submitter" :width="100" />
-          <a-table-column title="提交时间" data-index="submitTime" :width="160" :sortable="SORTABLE_BY_SUBMIT_TIME" />
-
-          <a-table-column title="核验人" :width="100">
-            <template #cell="{ record }">
-              <span v-if="record.verifier">{{ record.verifier }}</span>
-              <span v-else class="muted">待分配</span>
-            </template>
-          </a-table-column>
-
-          <a-table-column title="核验时间" :width="160">
-            <template #cell="{ record }">
-              <span v-if="record.verifyTime">{{ record.verifyTime }}</span>
-              <span v-else class="muted">-</span>
-            </template>
-          </a-table-column>
-
-          <a-table-column title="核验意见" :width="160">
-            <template #cell="{ record }">
-              <span class="remark-text" :title="record.remark">
-                {{ record.remark || '-' }}
-              </span>
-            </template>
-          </a-table-column>
-
-          <a-table-column title="附件" :width="140">
-            <template #cell="{ record }">
-              <span class="attachment">{{ record.attachment }}</span>
-            </template>
-          </a-table-column>
-
-          <a-table-column title="操作" :width="120" fixed="right">
-            <template #cell="{ record }">
-              <a-button
-                type="text"
-                size="small"
-                :disabled="record.status === 'PASSED'"
-                @click="openVerify(record)"
-              >
-                核验
-              </a-button>
-              <a-button type="text" size="small" @click="openDetail(record)">详情</a-button>
-            </template>
-          </a-table-column>
-        </template>
-
-        <template #empty>
-          <div class="empty-state">
+          <div v-if="!queueRecords.length" class="queue-empty">
             <IconSafe />
-            <div>暂无核验记录</div>
+            <div>该批次暂无核验记录</div>
+          </div>
+        </div>
+
+        <div class="queue-foot">
+          <span class="lock-hint">
+            <icon-lock />
+            {{ lockedCount }} 条报备关系已锁定
+          </span>
+        </div>
+      </aside>
+
+      <!-- 中:核验详情 -->
+      <section class="detail-panel">
+        <template v-if="currentRecord">
+          <div class="detail-head">
+            <div class="dh-top">
+              <span class="dh-code">{{ materialCode(currentRecord) }}</span>
+              <span class="dh-file">{{ currentRecord.materialName || currentRecord.attachment }}</span>
+            </div>
+            <div class="dh-title-row">
+              <h3 class="dh-title">{{ currentRecord.materialName || currentRecord.target }}</h3>
+              <div class="dh-actions">
+                <span class="dh-status">
+                  <span class="dot" :class="`is-${currentRecord.status}`" />
+                  {{ actorVerifyStatusText(currentRecord.status) }}
+                </span>
+                <a-button size="small" @click="openSourceModal">
+                  <template #icon><IconPlayArrow /></template>
+                  查看原片
+                </a-button>
+              </div>
+            </div>
+            <div class="dh-meta">
+              <span class="dh-meta-item">
+                <icon-user />
+                {{ currentRecord.actorName }}
+                <template v-if="currentRecord.reportRole">
+                  (报备角色:{{ currentRecord.reportRole }})
+                </template>
+              </span>
+              <span class="dh-meta-item">
+                <icon-clock-circle />
+                时长 {{ formatDuration(currentRecord.duration) }}
+              </span>
+              <span class="dh-meta-item">
+                <icon-calendar />
+                提交于 {{ shortTime(currentRecord.submitTime) }}
+              </span>
+              <span class="dh-meta-item">
+                <icon-tag />
+                {{ ACTOR_VERIFY_TRIGGER_MAP[currentRecord.trigger] }}
+              </span>
+            </div>
+          </div>
+
+          <!-- 双栏比对 -->
+          <div class="compare">
+            <div class="cmp-cell">
+              <div class="cmp-title">
+                报备参考照
+                <span class="cmp-tag">已锁定</span>
+              </div>
+              <div class="cmp-frame cmp-frame-ref">
+                <img v-if="currentRecord.photoUrl" :src="currentRecord.photoUrl" alt="报备参考照" />
+                <div v-else class="cmp-empty">暂无参考照</div>
+              </div>
+              <div class="cmp-caption">
+                <span>{{ currentRecord.actorName }}</span>
+                <span class="cmp-ok">
+                  <icon-check-circle />
+                  已核验
+                </span>
+              </div>
+            </div>
+
+            <div class="cmp-cell">
+              <div class="cmp-title">
+                素材出镜画面
+                <span v-if="activeKeyframe" class="cmp-tag">关键帧 {{ formatClock(activeKeyframe.at) }}</span>
+                <span v-if="currentRecord.match" class="cmp-tag is-demo">演示画面</span>
+              </div>
+              <div class="cmp-frame cmp-frame-shot">
+                <div v-if="frameImage" class="shot-holder">
+                  <img :src="frameImage" alt="素材出镜画面" />
+                  <!-- 人脸检测框:相对图片本身定位,不受留白影响 -->
+                  <div
+                    v-if="activeKeyframe?.box"
+                    class="face-box"
+                    :class="{ matched: isFrameMatched }"
+                    :style="faceBoxStyle"
+                  >
+                    <span class="face-box-label">{{ activeKeyframe.label }}</span>
+                  </div>
+                </div>
+                <div v-else class="cmp-empty">暂无素材画面</div>
+              </div>
+              <div class="cmp-caption">
+                <span>报备演员出镜画面</span>
+                <span class="cmp-src">画面来源:{{ currentRecord.materialName }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 关键帧时间轴 -->
+          <div v-if="keyframes.length" class="timeline">
+            <div class="tl-head">
+              <span class="tl-title">素材关键帧</span>
+              <span class="tl-hint">点击时间点切换画面 · 共 {{ keyframes.length }} 个</span>
+            </div>
+            <div class="tl-track">
+              <button
+                v-for="(kf, i) in keyframes"
+                :key="kf.at"
+                type="button"
+                class="tl-dot"
+                :class="{ active: i === activeKeyframeIndex, matched: kf.score >= FACE_MATCH_PASS_THRESHOLD }"
+                :style="{ left: `${keyframeLeft(kf.at)}%` }"
+                @click="activeKeyframeIndex = i"
+              >
+                <span class="tl-time">{{ formatClock(kf.at) }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 系统辅助结论 -->
+          <div
+            class="assist-banner"
+            :class="{
+              'is-pass': currentRecord.status === 'PASSED',
+              'is-reject': currentRecord.status === 'REJECTED' || currentRecord.status === 'INCONSISTENT',
+              'is-review': currentRecord.status === 'PENDING',
+              'is-unknown': currentRecord.status === 'UNRESOLVED',
+            }"
+          >
+            <icon-check-circle v-if="currentRecord.status === 'PASSED'" class="ab-icon" />
+            <icon-close-circle v-else-if="currentRecord.status === 'REJECTED' || currentRecord.status === 'INCONSISTENT'" class="ab-icon" />
+            <icon-question-circle v-else-if="currentRecord.status === 'UNRESOLVED'" class="ab-icon" />
+            <icon-exclamation-circle v-else class="ab-icon" />
+            <div class="ab-body">
+              <div class="ab-title">{{ assistTitle }}</div>
+              <div class="ab-desc">{{ currentRecord.remark || '等待人工给出结论' }}</div>
+            </div>
+          </div>
+
+          <div class="disclaimer">
+            <icon-info-circle />
+            系统辅助提示仅用于定位复核线索,不构成身份认定;请结合原片和审批记录作出人工结论。
           </div>
         </template>
-      </a-table>
+
+        <div v-else class="detail-empty">
+          <IconSafe />
+          <div>从左侧队列选择一条素材开始核验</div>
+        </div>
+      </section>
+
+      <!-- 右:人工复核 -->
+      <aside class="review-panel">
+        <div class="rp-head">
+          <span class="rp-title">
+            <icon-safe />
+            人工复核
+          </span>
+          <a-tag v-if="currentRecord?.verifier" color="green" size="small">已留痕</a-tag>
+        </div>
+
+        <template v-if="currentRecord">
+          <!-- 已有结论 -->
+          <div v-if="currentRecord.conclusion === 'MANUAL' && currentRecord.verifier" class="rp-result">
+            <div class="rp-card" :class="currentRecord.status === 'PASSED' ? 'is-pass' : 'is-reject'">
+              <div class="rp-card-title">
+                <icon-check-circle v-if="currentRecord.status === 'PASSED'" />
+                <icon-close-circle v-else />
+                {{ actorVerifyStatusText(currentRecord.status) }}
+              </div>
+              <div class="rp-card-desc">
+                {{ currentRecord.remark || '人工已给出结论' }}
+              </div>
+            </div>
+            <div class="rp-evidence">
+              {{ currentRecord.match?.faceDetected ? `关键帧最高相似度 ${(currentRecord.match.score * 100).toFixed(1)}%` : '未检出人脸' }}
+            </div>
+            <div class="rp-meta">
+              <icon-user /> {{ currentRecord.verifier }} · {{ shortTime(currentRecord.verifyTime) }}
+            </div>
+            <a-button type="primary" long class="rp-next" @click="goNextPending">
+              <template #icon><IconRight /></template>
+              查看下一条待处理
+            </a-button>
+            <a-button long class="rp-revoke" @click="handleRevoke">
+              <template #icon><IconUndo /></template>
+              撤销结论
+            </a-button>
+          </div>
+
+          <!-- 待给结论 -->
+          <div v-else class="rp-form">
+            <div class="rp-field">
+              <span class="rp-label"><span class="required-mark">*</span>人工结论</span>
+              <a-radio-group v-model="reviewForm.status" type="button">
+                <a-radio value="PASSED">已确认一致</a-radio>
+                <a-radio value="REJECTED">疑似不符</a-radio>
+                <a-radio value="INCONSISTENT">不一致</a-radio>
+              </a-radio-group>
+            </div>
+            <div class="rp-field">
+              <span class="rp-label"><span class="required-mark">*</span>结论依据</span>
+              <a-textarea
+                v-model="reviewForm.remark"
+                placeholder="请描述判断依据,如画面清晰、关键帧与报备参考照一致"
+                :max-length="128"
+                :auto-size="{ minRows: 3, maxRows: 5 }"
+                show-word-limit
+                allow-clear
+              />
+            </div>
+            <a-button type="primary" long class="rp-next" @click="handleReview">提交人工结论</a-button>
+          </div>
+        </template>
+
+        <div v-else class="rp-empty">选择素材后可在此给出人工结论</div>
+      </aside>
     </div>
 
-    <!-- 核验弹窗 -->
+    <!-- 原片预览 -->
     <a-modal
-      v-model:visible="verifyModalVisible"
-      title="核验处理"
-      :width="560"
-      ok-text="提交核验结果"
-      cancel-text="取消"
-      :on-before-ok="handleVerifySubmit"
-      unmount-on-close
-    >
-      <div v-if="currentRecord" class="verify-modal">
-        <div class="verify-summary">
-          <div class="summary-row">
-            <span class="summary-label">演员</span>
-            <span class="summary-value">{{ currentRecord.actorName }}</span>
-          </div>
-          <div class="summary-row">
-            <span class="summary-label">核验类型</span>
-            <span class="summary-value">{{ currentRecord.verifyType }}</span>
-          </div>
-          <div class="summary-row">
-            <span class="summary-label">核验对象</span>
-            <span class="summary-value">{{ currentRecord.target }}</span>
-          </div>
-          <div class="summary-row">
-            <span class="summary-label">附件</span>
-            <span class="summary-value">{{ currentRecord.attachment }}</span>
-          </div>
-        </div>
-
-        <div class="verify-field">
-          <span class="verify-label"><span class="required-mark">*</span>核验结论</span>
-          <a-radio-group v-model="verifyForm.status" type="button">
-            <a-radio value="PASSED">通过</a-radio>
-            <a-radio value="REJECTED">驳回</a-radio>
-          </a-radio-group>
-        </div>
-
-        <div class="verify-field">
-          <span class="verify-label">
-            <span class="required-mark">*</span>核验意见
-          </span>
-          <a-textarea
-            v-model="verifyForm.remark"
-            placeholder="请输入核验意见"
-            :max-length="128"
-            :auto-size="{ minRows: 3, maxRows: 5 }"
-            show-word-limit
-            allow-clear
-          />
-        </div>
-      </div>
-    </a-modal>
-
-    <!-- 核验详情抽屉 -->
-    <a-drawer
-      v-model:visible="detailVisible"
-      title="核验详情"
-      :width="560"
+      v-model:visible="sourceVisible"
+      :title="currentRecord?.materialName ?? '原片'"
+      :width="720"
       :footer="false"
       unmount-on-close
     >
-      <div v-if="currentRecord" class="verify-detail">
-        <div class="detail-row">
-          <span class="detail-label">演员</span>
-          <span class="detail-value">{{ currentRecord.actorName }}</span>
+      <video
+        v-if="currentRecord?.materialUrl"
+        :src="currentRecord.materialUrl"
+        controls
+        playsinline
+        class="source-video"
+      />
+      <div v-else class="cmp-empty">演示数据没有原片地址</div>
+    </a-modal>
+
+    <!-- 模拟素材推送 -->
+    <a-modal
+      v-model:visible="pushVisible"
+      title="模拟素材推送"
+      :width="720"
+      ok-text="生成核验任务"
+      cancel-text="取消"
+      :on-before-ok="handlePushConfirm"
+      unmount-on-close
+    >
+      <div class="push-panel">
+        <div class="push-tip">
+          <icon-info-circle />
+          演示入口:真实环境由后端在「素材审核通过 + 绑定演员」时自动推送核验任务。
         </div>
-        <div class="detail-row">
-          <span class="detail-label">核验类型</span>
-          <span class="detail-value">{{ currentRecord.verifyType }}</span>
+
+        <div v-if="pushCandidates.length" class="push-list">
+          <a-checkbox-group v-model="pushChecked" class="push-items">
+            <label
+              v-for="item in pushCandidates"
+              :key="item.materialId"
+              class="push-item"
+              :class="{ disabled: !item.matched }"
+            >
+              <a-checkbox :value="item.materialId" :disabled="!item.matched" />
+              <img class="push-thumb" :src="item.materialThumb" :alt="item.materialName" />
+              <div class="push-meta">
+                <div class="push-name">{{ item.materialName }}</div>
+                <div class="push-sub">
+                  {{ item.actorName }}
+                  <template v-if="item.reportRole">· {{ item.reportRole }}</template>
+                  · {{ formatDuration(item.duration) }}
+                </div>
+              </div>
+              <a-tag v-if="!item.matched" color="gray" size="small">未匹配到演员档案</a-tag>
+              <a-tag v-else color="green" size="small">可推送</a-tag>
+            </label>
+          </a-checkbox-group>
         </div>
-        <div class="detail-row">
-          <span class="detail-label">核验对象</span>
-          <span class="detail-value">{{ currentRecord.target }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">优先级</span>
-          <span class="detail-value">{{ currentRecord.priority === 'HIGH' ? '高' : '普通' }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">状态</span>
-          <span class="detail-value">
-            <a-tag :color="ACTOR_VERIFY_STATUS_MAP[currentRecord.status].color" size="small">
-              {{ ACTOR_VERIFY_STATUS_MAP[currentRecord.status].text }}
-            </a-tag>
-          </span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">提交人</span>
-          <span class="detail-value">{{ currentRecord.submitter }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">提交时间</span>
-          <span class="detail-value">{{ currentRecord.submitTime }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">核验人</span>
-          <span class="detail-value">{{ currentRecord.verifier || '待分配' }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">核验时间</span>
-          <span class="detail-value">{{ currentRecord.verifyTime || '-' }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">核验意见</span>
-          <span class="detail-value">{{ currentRecord.remark || '-' }}</span>
-        </div>
-        <div class="detail-row">
-          <span class="detail-label">附件</span>
-          <span class="detail-value">{{ currentRecord.attachment }}</span>
-        </div>
+
+        <a-empty v-else description="暂无可推送的素材(需审核已通过且绑定了演员)" />
       </div>
-    </a-drawer>
+    </a-modal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { Message } from '@arco-design/web-vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import dayjs from 'dayjs'
+import { Message, Modal } from '@arco-design/web-vue'
 import {
-  IconDownload,
-  IconRefresh,
+  IconCalendar,
+  IconCheckCircle,
+  IconClockCircle,
+  IconCloseCircle,
+  IconExclamationCircle,
+  IconInfoCircle,
+  IconLock,
+  IconPlayArrow,
+  IconQuestionCircle,
+  IconRight,
   IconSafe,
-  IconSearch,
+  IconTag,
+  IconUndo,
+  IconUpload,
+  IconUser,
 } from '@arco-design/web-vue/es/icon'
-import StatCard from '@/components/StatCard.vue'
 import { useActorStore } from '@/stores/actor'
 import {
-  ACTOR_VERIFY_STATUS_MAP,
-  ACTOR_VERIFY_TYPE_LIST,
+  ACTOR_VERIFY_TRIGGER_MAP,
   actorVerifyStatusColor,
   actorVerifyStatusText,
-  type ActorVerifyQuery,
   type ActorVerifyRecord,
   type ActorVerifyStatus,
 } from '@/types/actor'
-import { csvCell, downloadCsv } from '@/utils/csv'
-import { SORT_DIRECTIONS, sortableBy } from '@/utils/table-sorter'
+import {
+  concludeFaceMatch,
+  submitFaceMatchJob,
+} from '@/api/actor-verify'
+import { FACE_MATCH_PASS_THRESHOLD } from '@/mock/face-match'
+import {
+  materialDurationSeconds,
+  pickVerifiableMaterials,
+} from '@/mock/material-lib'
 
 const store = useActorStore()
 
-/**
- * 排序配置。
- * 必须是稳定的常量引用:表格内部对列做深度监听,配置对象每次渲染都新建的话
- * 会把用户选中的排序状态重置回默认排序。
- */
-const SORTABLE_BY_SUBMIT_TIME = {
-  sorter: sortableBy('submitTime'),
-  sortDirections: SORT_DIRECTIONS,
-}
+/** 队列分组 */
+const TABS: { key: 'ALL' | 'PENDING' | 'DONE'; label: string }[] = [
+  { key: 'ALL', label: '全部' },
+  { key: 'PENDING', label: '待处理' },
+  { key: 'DONE', label: '已处理' },
+]
 
-/** 提交人选项 */
-const SUBMITTER_OPTIONS = ['王春雷', '李经理', '张经理', '陈经理', '赵总监', '何总监', '梁总']
-
-// ────────────────────────────── 筛选 ──────────────────────────────
-
-const filters = reactive({
-  keyword: '',
-  verifyType: '',
-  status: '' as ActorVerifyStatus | '',
-  submitter: '',
-})
-
-/** 已应用的查询条件(点击「查询」后生效) */
-const applied = ref<ActorVerifyQuery>({})
-
-const pagination = reactive({
-  current: 1,
-  pageSize: 10,
-  showTotal: true,
-  showJumper: true,
-  showPageSize: true,
-  pageSizeOptions: [10, 20, 50, 100],
-})
-
-/** 筛选后的核验记录(整表交给 Arco 做排序与分页) */
-const filteredRecords = computed(() => store.filterVerifyRecords(applied.value))
-
-const total = computed(() => filteredRecords.value.length)
-
-function handleSearch() {
-  applied.value = {
-    keyword: filters.keyword || undefined,
-    verifyType: filters.verifyType || undefined,
-    status: filters.status || undefined,
-    submitter: filters.submitter || undefined,
-  }
-  pagination.current = 1
-}
-
-function handleReset() {
-  filters.keyword = ''
-  filters.verifyType = ''
-  filters.status = ''
-  filters.submitter = ''
-  handleSearch()
-}
-
-function handleRefresh() {
-  handleSearch()
-}
-
-function handlePageChange(page: number) {
-  pagination.current = page
-}
-
-function handlePageSizeChange(size: number) {
-  pagination.pageSize = size
-  pagination.current = 1
-}
-
-// ────────────────────────────── 导出 ──────────────────────────────
-
-function handleExport() {
-  const list = filteredRecords.value
-  if (!list.length) {
-    Message.warning('暂无可导出的数据')
-    return
-  }
-
-  const header = [
-    '演员',
-    '核验类型',
-    '核验对象',
-    '优先级',
-    '状态',
-    '提交人',
-    '提交时间',
-    '核验人',
-    '核验时间',
-    '核验意见',
-    '附件',
-  ]
-
-  const rows = list.map((r) => [
-    r.actorName,
-    r.verifyType,
-    r.target,
-    r.priority === 'HIGH' ? '高' : '普通',
-    ACTOR_VERIFY_STATUS_MAP[r.status].text,
-    r.submitter,
-    r.submitTime,
-    r.verifier,
-    r.verifyTime,
-    r.remark,
-    r.attachment,
-  ])
-
-  const content =
-    [header, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(',')).join('\n')
-
-  downloadCsv(`核验记录-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.csv`, content)
-  Message.success(`已导出 ${list.length} 条记录`)
-}
-
-// ────────────────────────────── 核验处理 ──────────────────────────────
-
-const verifyModalVisible = ref(false)
-const detailVisible = ref(false)
+const activeTab = ref<'ALL' | 'PENDING' | 'DONE'>('ALL')
+const sortBy = ref<'PRIORITY' | 'TIME'>('PRIORITY')
+const batchCode = ref('')
 const currentRecord = ref<ActorVerifyRecord | null>(null)
+const activeKeyframeIndex = ref(0)
 
-const verifyForm = reactive({
-  status: 'PASSED' as 'PASSED' | 'REJECTED',
+// ────────────────────────────── 队列 ──────────────────────────────
+
+/** 当前批次下的记录 */
+const batchRecords = computed(() => {
+  if (!batchCode.value) return store.verifyRecords
+  return store.verifyRecords.filter((r) => r.batchCode === batchCode.value)
+})
+
+/** 队列数据 */
+const queueRecords = computed(() => {
+  let list = batchRecords.value
+  if (activeTab.value === 'PENDING') {
+    list = list.filter((r) => ['PENDING', 'VERIFYING', 'UNRESOLVED'].includes(r.status))
+  } else if (activeTab.value === 'DONE') {
+    list = list.filter((r) => ['PASSED', 'REJECTED', 'INCONSISTENT'].includes(r.status))
+  }
+  return [...list].sort((a, b) =>
+    sortBy.value === 'PRIORITY'
+      ? (a.priority === 'HIGH' ? 0 : 1) - (b.priority === 'HIGH' ? 0 : 1) ||
+        (a.submitTime < b.submitTime ? 1 : -1)
+      : a.submitTime < b.submitTime
+        ? 1
+        : -1,
+  )
+})
+
+/** 各分组条数 */
+function tabCount(key: 'ALL' | 'PENDING' | 'DONE'): number {
+  if (key === 'ALL') return batchRecords.value.length
+  if (key === 'PENDING') {
+    return batchRecords.value.filter((r) =>
+      ['PENDING', 'VERIFYING', 'UNRESOLVED'].includes(r.status),
+    ).length
+  }
+  return batchRecords.value.filter((r) => ['PASSED', 'REJECTED', 'INCONSISTENT'].includes(r.status)).length
+}
+
+/** 已锁定报备关系的条数 */
+const lockedCount = computed(
+  () => batchRecords.value.filter((r) => r.reportLocked).length,
+)
+
+// ────────────────────────────── 详情 ──────────────────────────────
+
+/** 关键帧 */
+const keyframes = computed(() => currentRecord.value?.match?.keyframes ?? [])
+
+/**
+ * 出镜画面。
+ * 人像比对记录:演示环境没有真实抽帧图,用演员照片代替(画面上有「演示画面」标记);
+ * 证件核验等非比对记录:直接用素材封面。
+ * 真实环境由后端返回抽帧图片地址。
+ */
+const frameImage = computed(() => {
+  const r = currentRecord.value
+  if (!r) return ''
+  if (r.match) return r.photoUrl || r.materialThumb
+  return r.materialThumb
+})
+
+/** 当前关键帧 */
+const activeKeyframe = computed(() => keyframes.value[activeKeyframeIndex.value])
+
+/** 当前帧是否匹配 */
+const isFrameMatched = computed(
+  () => (activeKeyframe.value?.score ?? 0) >= FACE_MATCH_PASS_THRESHOLD,
+)
+
+/** 人脸框样式(相对画面的百分比) */
+const faceBoxStyle = computed(() => {
+  const box = activeKeyframe.value?.box
+  if (!box) return {}
+  return {
+    left: `${box.x}%`,
+    top: `${box.y}%`,
+    width: `${box.width}%`,
+    height: `${box.height}%`,
+  }
+})
+
+/** 关键帧在时间轴上的位置 */
+function keyframeLeft(at: number): number {
+  const duration = currentRecord.value?.duration ?? 0
+  if (!duration) return 0
+  return Math.min(100, Math.max(0, (at / duration) * 100))
+}
+
+/** 辅助结论标题 */
+const assistTitle = computed(() => {
+  const r = currentRecord.value
+  if (!r) return ''
+  const kf = activeKeyframe.value
+  if (r.status === 'PASSED') {
+    return `当前画面 · 产品展示 (${kf ? formatClock(kf.at) : '--'})`
+  }
+  if (r.status === 'REJECTED') return '与报备参考照不符'
+  if (r.status === 'INCONSISTENT') return '与报备参考照不一致'
+  if (r.status === 'UNRESOLVED') return '整段素材未检出人脸'
+  return '落在灰区,需人工判断'
+})
+
+function selectRecord(record: ActorVerifyRecord) {
+  currentRecord.value = record
+  activeKeyframeIndex.value = 0
+}
+
+/** 切换批次后自动选中第一条 */
+watch(
+  () => store.verifyRecords.length,
+  () => {
+    if (!batchCode.value && store.verifyBatches.length) {
+      batchCode.value = store.verifyBatches[0].code
+    }
+  },
+)
+
+// ────────────────────────────── 人工复核 ──────────────────────────────
+
+const reviewForm = reactive({
+  status: 'PASSED' as ActorVerifyStatus,
   remark: '',
 })
 
-/** 当前核验人 */
-const CURRENT_VERIFIER = '王春雷'
-
-function openVerify(record: ActorVerifyRecord) {
-  currentRecord.value = record
-  verifyForm.status = 'PASSED'
-  verifyForm.remark = ''
-  verifyModalVisible.value = true
-}
-
-function openDetail(record: ActorVerifyRecord) {
-  currentRecord.value = record
-  detailVisible.value = true
-}
-
-function handleVerifySubmit() {
+function handleReview() {
   const record = currentRecord.value
-  if (!record) return false
+  if (!record) return
+  if (!reviewForm.remark.trim()) {
+    Message.warning('请填写结论依据')
+    return
+  }
+  store.reviewVerify(record.id, reviewForm.status, reviewForm.remark.trim(), '王春雷')
+  reviewForm.remark = ''
+  Message.success('已提交人工结论')
+  goNextPending()
+}
 
-  if (!verifyForm.remark.trim()) {
-    Message.warning('请填写核验意见')
+/** 撤销结论 */
+function handleRevoke() {
+  const record = currentRecord.value
+  if (!record) return
+  Modal.confirm({
+    title: '撤销结论',
+    content: '撤销后该条将回到「待人工复核」,确认撤销吗?',
+    okText: '确定',
+    cancelText: '取消',
+    onOk: () => {
+      store.revokeVerifyConclusion(record.id)
+      Message.success('已撤销结论')
+    },
+  })
+}
+
+/** 跳到下一条待处理 */
+function goNextPending() {
+  const pending = queueRecords.value.filter((r) =>
+    ['PENDING', 'VERIFYING', 'UNRESOLVED'].includes(r.status),
+  )
+  if (!pending.length) {
+    Message.info('当前批次没有待处理记录')
+    return
+  }
+  const index = pending.findIndex((r) => r.id === currentRecord.value?.id)
+  const next = pending[(index + 1) % pending.length]
+  selectRecord(next)
+}
+
+// ────────────────────────────── 模拟素材推送 ──────────────────────────────
+
+const pushVisible = ref(false)
+const pushChecked = ref<string[]>([])
+
+/** 候选素材:已通过审核 + 已绑定演员 */
+const pushCandidates = computed(() => {
+  const materials = pickVerifiableMaterials()
+  return materials.map((m) => {
+    const actorName = m.actor[0] ?? ''
+    const profile = store.profiles.find((p) => p.name === actorName)
+    return {
+      materialId: `mat_${m.id}`,
+      materialName: m.name,
+      materialThumb: m.thumbnail,
+      materialUrl: m.videoUrl,
+      actorName,
+      reportRole: m.reportRole,
+      duration: materialDurationSeconds(m.duration),
+      matched: !!profile,
+      actorId: profile?.id ?? '',
+      photoUrl: profile?.avatar ?? '',
+    }
+  })
+})
+
+function openPushModal() {
+  pushChecked.value = []
+  pushVisible.value = true
+}
+
+/** 批量生成核验任务 */
+async function handlePushConfirm() {
+  const picked = pushCandidates.value.filter(
+    (c) => pushChecked.value.includes(c.materialId) && c.matched,
+  )
+  if (!picked.length) {
+    Message.warning('请选择要推送的素材')
     return false
   }
 
-  store.submitVerify({
-    id: record.id,
-    status: verifyForm.status,
-    verifier: CURRENT_VERIFIER,
-    remark: verifyForm.remark.trim(),
-  })
+  let created = 0
+  for (const item of picked) {
+    const job = await submitFaceMatchJob({
+      actorId: item.actorId,
+      actorName: item.actorName,
+      materialId: item.materialId,
+      materialName: item.materialName,
+      materialThumb: item.materialThumb,
+      materialUrl: item.materialUrl,
+      duration: item.duration,
+      photoUrl: item.photoUrl,
+      reportRole: item.reportRole,
+      batchCode: batchCode.value,
+      batchName: store.verifyBatches.find((b) => b.code === batchCode.value)?.name,
+    })
 
-  Message.success(verifyForm.status === 'PASSED' ? '核验已通过' : '核验已驳回')
-  verifyModalVisible.value = false
-  handleSearch()
+    const conclusion = concludeFaceMatch(job.result)
+    const exist = store.verifyRecords.find(
+      (r) => r.materialId === item.materialId && r.actorId === item.actorId,
+    )
+    if (exist) continue
+
+    store.addVerifyRecord({
+      id: `verify_${Date.now()}_${item.materialId}`,
+      actorId: item.actorId,
+      actorName: item.actorName,
+      verifyType: '人像比对',
+      target: item.materialName,
+      status: conclusion.status,
+      priority: 'HIGH',
+      submitter: '素材审核通过',
+      submitTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+      verifier: '',
+      verifyTime: '',
+      remark: conclusion.remark,
+      attachment: item.materialName,
+      trigger: 'FACE_MATCH',
+      conclusion: 'AUTO',
+      materialId: item.materialId,
+      materialName: item.materialName,
+      materialThumb: item.materialThumb,
+      materialUrl: item.materialUrl,
+      duration: item.duration,
+      photoUrl: item.photoUrl,
+      reportRole: item.reportRole,
+      reportLocked: true,
+      batchCode: batchCode.value,
+      batchName: store.verifyBatches.find((b) => b.code === batchCode.value)?.name,
+      match: job.result,
+    })
+    created += 1
+  }
+
+  if (created) Message.success(`已生成 ${created} 条核验任务`)
+  else Message.info('所选素材均已生成过核验任务')
+  pushVisible.value = false
   return true
+}
+
+// ────────────────────────────── 其它 ──────────────────────────────
+
+const sourceVisible = ref(false)
+
+function openSourceModal() {
+  sourceVisible.value = true
+}
+
+/** 素材编号(CL-xxx) */
+function materialCode(record: ActorVerifyRecord): string {
+  const num = (record.materialId ?? record.id).replace(/\D/g, '').slice(-3)
+  return `CL-${num.padStart(3, '0')}`
+}
+
+/** 秒 → mm:ss */
+function formatDuration(seconds?: number): string {
+  if (!seconds) return '--:--'
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** 秒 → mm:ss(时间轴刻度) */
+function formatClock(seconds: number): string {
+  return formatDuration(seconds)
+}
+
+/** 时间文本 → MM-DD HH:mm */
+function shortTime(text: string): string {
+  if (!text) return '-'
+  const d = dayjs(text)
+  if (!d.isValid()) return text
+  return d.format('MM-DD HH:mm')
 }
 
 onMounted(() => {
   store.init()
-  handleSearch()
+  if (store.verifyBatches.length) batchCode.value = store.verifyBatches[0].code
+  currentRecord.value = queueRecords.value[0] ?? null
 })
 </script>
 
@@ -504,182 +732,773 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
 
-  .stat-row {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
+// 顶部
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+
+  .head-left {
+    display: flex;
+    align-items: baseline;
     gap: 12px;
   }
 
-  .filter-card {
-    background: #ffffff;
-    border-radius: 8px;
-    padding: 16px;
-
-    .filter-row {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-
-    .filter-label {
-      color: #4e5969;
-      font-size: 14px;
-      white-space: nowrap;
-    }
-
-    .filter-actions {
-      margin-left: auto;
-      display: flex;
-      gap: 8px;
-    }
+  .page-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--color-text-1);
   }
 
-  .table-card {
-    background: #ffffff;
-    border-radius: 8px;
-    padding: 16px;
-
-    .table-toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 16px;
-
-      .toolbar-left {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-      }
-
-      .section-title {
-        font-size: 16px;
-        font-weight: 600;
-        color: var(--color-text-1);
-      }
-    }
+  .page-sub {
+    font-size: 12px;
+    color: var(--color-text-3);
   }
 
-  .muted {
-    color: #86909c;
+  .head-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+}
+
+// 三栏工作台:三栏等高,详情区与左侧队列一样高
+.workbench {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: stretch;
+}
+
+// ── 左:队列 ──
+.queue-panel {
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 150px);
+  position: sticky;
+  top: 76px;
+
+  .queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .queue-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-text-1);
+  }
+
+  .queue-tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .qt {
+    border: none;
+    background: transparent;
+    padding: 4px 8px;
+    border-radius: 4px;
     font-size: 13px;
+    color: var(--color-text-2);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-fill-2);
+    }
+
+    &.active {
+      color: var(--color-primary-6);
+      background: var(--color-primary-1);
+      font-weight: 500;
+    }
   }
 
-  .remark-text {
-    display: inline-block;
-    max-width: 100%;
+  .qt-count {
+    margin-left: 4px;
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+
+  .queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 120px;
+  }
+
+  .qi {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    padding: 8px;
+    border: 1px solid var(--color-neutral-3);
+    border-radius: 6px;
+    background: #ffffff;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.15s;
+
+    &:hover {
+      border-color: var(--color-primary-3);
+    }
+
+    &.active {
+      border-color: var(--color-primary-6);
+      background: var(--color-primary-1);
+    }
+  }
+
+  .qi-thumb {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: var(--color-fill-2);
+    flex-shrink: 0;
+  }
+
+  .qi-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .qi-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-text-1);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    vertical-align: bottom;
-    font-size: 13px;
-    color: #4e5969;
   }
 
-  .attachment {
+  .qi-meta {
+    margin-top: 2px;
     font-size: 12px;
-    color: #86909c;
+    color: var(--color-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .empty-state {
-    padding: 40px 0;
+  .qi-foot {
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--color-text-4);
+    font-family: Monaco, Consolas, monospace;
+  }
+
+  .qi-status {
+    flex-shrink: 0;
+  }
+
+  .queue-empty {
+    padding: 30px 0;
     text-align: center;
-    color: #86909c;
+    color: var(--color-text-4);
+    font-size: 13px;
 
     .arco-icon {
-      font-size: 48px;
-      margin-bottom: 8px;
+      font-size: 32px;
+      margin-bottom: 6px;
+    }
+  }
+
+  .queue-foot {
+    border-top: 1px dashed var(--color-neutral-3);
+    padding-top: 8px;
+  }
+
+  .lock-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+}
+
+// ── 中:详情 ──
+.detail-panel {
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 16px 20px;
+  // 撑满与左侧队列一样的高度,比对图随之放大
+  display: flex;
+  flex-direction: column;
+
+  .detail-head {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--color-neutral-3);
+  }
+
+  .dh-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--color-text-4);
+    font-family: Monaco, Consolas, monospace;
+  }
+
+  .dh-title-row {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .dh-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--color-text-1);
+  }
+
+  .dh-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .dh-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--color-text-2);
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-text-4);
+
+    &.is-PASSED { background: #00b42a; }
+    &.is-REJECTED { background: #f53f3f; }
+    &.is-PENDING { background: #ff7d00; }
+    &.is-VERIFYING { background: #165dff; }
+    &.is-UNRESOLVED { background: #86909c; }
+  }
+
+  .dh-meta {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .dh-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--color-text-3);
+  }
+
+  // 双栏比对:两栏等宽,保证两个矩形一样大、照片等比呈现
+  .compare {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    // 吃掉详情区剩余高度,两个矩形随之外扩
+    flex: 1;
+    min-height: 0;
+  }
+
+  .cmp-cell {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .cmp-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--color-text-2);
+    margin-bottom: 8px;
+    // 固定标题行高,保证左右两个矩形顶端严格对齐
+    min-height: 22px;
+  }
+
+  .cmp-tag {
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: var(--color-fill-2);
+    font-size: 12px;
+    color: var(--color-text-3);
+
+    &.is-demo {
+      background: #fff7e8;
+      color: #ff7d00;
+    }
+  }
+
+  .cmp-frame {
+    position: relative;
+    // 跟随详情区剩余高度放大,保底 380px
+    flex: 1;
+    min-height: 380px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--color-fill-2);
+    // 居中显示,完整露出人脸
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    img {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      display: block;
+    }
+  }
+
+  // 参考照:收缩到照片本身大小,不再是一块空荡的浅灰底
+  .cmp-frame-ref {
+    align-self: center;
+    width: auto;
+    max-width: 100%;
+
+    img {
+      height: 100%;
+      width: auto;
+    }
+  }
+
+  // 图片容器:收缩到图片实际大小,检测框才能贴着人脸
+  .shot-holder {
+    position: relative;
+    height: 100%;
+    width: auto;
+    max-width: 100%;
+    display: flex;
+    justify-content: center;
+
+    img {
+      height: 100%;
+      width: auto;
+    }
+  }
+
+  .cmp-frame-shot {
+    background: #1d2129;
+  }
+
+  .cmp-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--color-text-4);
+    font-size: 13px;
+  }
+
+  // 人脸检测框
+  .face-box {
+    position: absolute;
+    border: 2px solid #f53f3f;
+    border-radius: 2px;
+
+    &.matched {
+      border-color: #00b42a;
+    }
+  }
+
+  .face-box-label {
+    position: absolute;
+    top: -22px;
+    left: -2px;
+    padding: 1px 6px;
+    border-radius: 3px 3px 0 0;
+    background: #f53f3f;
+    color: #ffffff;
+    font-size: 12px;
+    white-space: nowrap;
+
+    .matched & {
+      background: #00b42a;
+    }
+  }
+
+  .cmp-caption {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--color-text-3);
+  }
+
+  .cmp-ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #00b42a;
+  }
+
+  .cmp-src {
+    color: var(--color-text-4);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  // 关键帧时间轴
+  .timeline {
+    margin-top: 16px;
+  }
+
+  .tl-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .tl-title {
+    font-size: 13px;
+    color: var(--color-text-2);
+  }
+
+  .tl-hint {
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+
+  .tl-track {
+    position: relative;
+    height: 36px;
+    margin-top: 10px;
+
+    &::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 10px;
+      height: 2px;
+      background: var(--color-neutral-4);
+    }
+  }
+
+  .tl-dot {
+    position: absolute;
+    top: 4px;
+    transform: translateX(-50%);
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid var(--color-neutral-4);
+    background: #ffffff;
+    cursor: pointer;
+
+    &.matched {
+      border-color: #00b42a;
+      background: #00b42a;
     }
 
-    div {
-      font-size: 13px;
+    &.active {
+      box-shadow: 0 0 0 3px rgba(22, 93, 255, 0.25);
+      border-color: var(--color-primary-6);
+    }
+  }
+
+  .tl-time {
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: var(--color-text-4);
+    white-space: nowrap;
+  }
+
+  // 系统辅助结论
+  .assist-banner {
+    margin-top: 16px;
+    display: flex;
+    gap: 10px;
+    padding: 12px 16px;
+    border-radius: 6px;
+    background: #fff7e8;
+    border-left: 3px solid #ff7d00;
+
+    &.is-pass {
+      background: #e8ffea;
+      border-left-color: #00b42a;
+    }
+
+    &.is-reject {
+      background: #ffece8;
+      border-left-color: #f53f3f;
+    }
+
+    &.is-review {
+      background: #fff7e8;
+      border-left-color: #ff7d00;
+    }
+
+    &.is-unknown {
+      background: var(--color-fill-2);
+      border-left-color: #86909c;
+    }
+  }
+
+  .ab-icon {
+    font-size: 18px;
+    margin-top: 2px;
+    color: #00b42a;
+  }
+
+  .ab-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-text-1);
+  }
+
+  .ab-desc {
+    margin-top: 2px;
+    font-size: 13px;
+    color: var(--color-text-2);
+  }
+
+  .disclaimer {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+
+  .detail-empty {
+    padding: 80px 0;
+    text-align: center;
+    color: var(--color-text-4);
+    font-size: 13px;
+
+    .arco-icon {
+      font-size: 40px;
+      margin-bottom: 8px;
     }
   }
 }
 
-// 核验弹窗
-.verify-modal {
-  .verify-summary {
-    padding: 12px 16px;
-    margin-bottom: 16px;
-    border-radius: 6px;
-    background: #f7f8fa;
-  }
+// ── 右:人工复核 ──
+.review-panel {
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 
-  .summary-row {
+  .rp-head {
     display: flex;
-    align-items: baseline;
-    gap: 12px;
-    font-size: 13px;
-    line-height: 2;
+    align-items: center;
+    justify-content: space-between;
   }
 
-  .summary-label {
-    width: 60px;
-    flex-shrink: 0;
-    color: #86909c;
+  .rp-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-text-1);
   }
 
-  .summary-value {
-    color: #1d2129;
-    font-weight: 500;
-  }
+  .rp-card {
+    padding: 14px;
+    border-radius: 6px;
+    background: var(--color-fill-2);
 
-  .verify-field {
-    margin-bottom: 16px;
+    &.is-pass {
+      background: #e8ffea;
+    }
 
-    &:last-child {
-      margin-bottom: 0;
+    &.is-reject {
+      background: #ffece8;
     }
   }
 
-  .verify-label {
-    display: block;
-    margin-bottom: 8px;
+  .rp-card-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #00b42a;
+
+    .is-reject & {
+      color: #f53f3f;
+    }
+  }
+
+  .rp-card-desc {
+    margin-top: 6px;
     font-size: 13px;
-    font-weight: 500;
-    color: #1d2129;
+    color: var(--color-text-2);
+    line-height: 1.6;
+  }
+
+  .rp-evidence {
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--color-fill-2);
+    font-size: 13px;
+    color: var(--color-text-2);
+  }
+
+  .rp-meta {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+
+  .rp-next {
+    margin-top: auto;
+  }
+
+  .rp-revoke {
+    color: var(--color-text-2);
+  }
+
+  .rp-field {
+    margin-bottom: 14px;
+  }
+
+  .rp-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 13px;
+    color: var(--color-text-2);
   }
 
   .required-mark {
     color: #f53f3f;
     margin-right: 4px;
   }
+
+  .rp-empty {
+    padding: 40px 0;
+    text-align: center;
+    font-size: 13px;
+    color: var(--color-text-4);
+  }
 }
 
-// 核验详情抽屉
-.verify-detail {
-  .detail-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 16px;
-    padding: 12px 0;
-    border-bottom: 1px dashed var(--color-neutral-3);
+// 原片
+.source-video {
+  width: 100%;
+  max-height: 60vh;
+  background: #000;
+}
 
-    &:last-child {
-      border-bottom: none;
+// 模拟推送
+.push-panel {
+  .push-tip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border-radius: 6px;
+    background: var(--color-primary-1);
+    font-size: 12px;
+    color: var(--color-primary-7);
+  }
+
+  .push-list {
+    max-height: 420px;
+    overflow-y: auto;
+  }
+
+  .push-items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .push-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--color-neutral-3);
+    border-radius: 6px;
+    cursor: pointer;
+
+    &.disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
     }
   }
 
-  .detail-label {
+  .push-thumb {
+    width: 56px;
+    height: 42px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: var(--color-fill-2);
     flex-shrink: 0;
-    font-size: 13px;
-    color: #86909c;
   }
 
-  .detail-value {
+  .push-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .push-name {
     font-size: 13px;
-    color: #1d2129;
-    text-align: right;
-    word-break: break-all;
+    color: var(--color-text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .push-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--color-text-4);
   }
 }
 
-@media (max-width: 1200px) {
-  .actor-verify-page .stat-row {
-    grid-template-columns: repeat(2, 1fr);
+@media (max-width: 1280px) {
+  .workbench {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .review-panel {
+    grid-column: 1 / -1;
   }
 }
 </style>
