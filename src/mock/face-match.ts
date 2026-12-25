@@ -10,7 +10,7 @@ import type { FaceKeyFrame, FaceMatchResult } from '@/types/actor'
 
 /** 相似度 ≥ 该值 → 自动通过 */
 export const FACE_MATCH_PASS_THRESHOLD = 0.82
-/** 相似度 < 该值 → 疑似不符(自动驳回) */
+/** 相似度 < 该值 → 疑似不符 */
 export const FACE_MATCH_REJECT_THRESHOLD = 0.55
 /** 比对引擎标识 */
 export const FACE_MATCH_ENGINE = 'demo-face-match/1.0'
@@ -52,10 +52,10 @@ export interface FaceMatchInput {
  * 模拟一次人像比对。
  *
  * 分支分布(按 (素材, 演员) 稳定):
- *   ~10%  整段未检出人脸        → 无法判断
- *   ~45%  检出人脸但不匹配      → 疑似不符
- *   ~15%  落在灰区              → 待人工复核
- *   ~30%  匹配                  → 已确认一致
+ *   ~10%  整段未检出人脸        → 不一致
+ *   ~45%  检出人脸但相似度低    → 疑似不符
+ *   ~15%  落在灰区              → 不一致
+ *   ~30%  匹配                  → 一致
  */
 export function simulateFaceMatch(input: FaceMatchInput): FaceMatchResult {
   const random = mulberry32(hashSeed(`${input.materialId}|${input.actorId}`))

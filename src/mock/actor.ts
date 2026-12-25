@@ -69,8 +69,6 @@ const ACTOR_SEEDS: ActorSeed[] = [
 /** 提交人(演员经纪 / 商务) */
 const SUBMITTERS = ['王春雷', '李经理', '张经理', '陈经理', '赵总监', '何总监', '梁总']
 
-/** 核验人 */
-const VERIFIERS = ['王春雷', '陈经理', '赵审核', '钱审核']
 
 /** 核验批次编号 */
 export const BATCH_CODES = [
@@ -166,8 +164,15 @@ export function generateMockActorVerifyRecords(
     const actor = profiles[Math.floor(random() * profiles.length)]
     const verifyType = ACTOR_VERIFY_TYPE_LIST[Math.floor(random() * ACTOR_VERIFY_TYPE_LIST.length)]
 
+    const mod = i % 10
     const status: ActorVerifyStatus =
-      i % 8 === 1 ? 'VERIFYING' : i % 6 === 2 ? 'REJECTED' : i % 5 === 4 ? 'PENDING' : 'PASSED'
+      mod === 1 || mod === 6
+        ? 'VERIFYING'
+        : mod === 3 || mod === 8
+          ? 'INCONSISTENT'
+          : mod === 4 || mod === 9
+            ? 'REJECTED'
+            : 'PASSED'
 
     const priority: ActorVerifyPriority = i % 7 === 3 ? 'HIGH' : 'NORMAL'
     const submitTime = dayjs()
@@ -175,15 +180,14 @@ export function generateMockActorVerifyRecords(
       .subtract(Math.floor(random() * 24), 'hour')
       .format('YYYY-MM-DD HH:mm:ss')
 
-    const done = status === 'PASSED' || status === 'REJECTED'
     const remark =
       status === 'PASSED'
-        ? '材料齐全,核验通过'
-        : status === 'REJECTED'
-          ? '证件照片模糊,无法识别有效期,请重新提交'
-          : status === 'VERIFYING'
-            ? '已提交至第三方核验渠道,等待回调'
-            : ''
+        ? '关键帧画面清晰,与报备参考照一致'
+        : status === 'INCONSISTENT'
+          ? '关键帧画面与报备参考照不一致,需人工复核'
+          : status === 'REJECTED'
+            ? '关键帧画面与报备参考照疑似不符,需人工复核'
+            : '核验任务处理中'
 
     records.push({
       id: `verify_${String(i + 1).padStart(4, '0')}`,
@@ -195,22 +199,22 @@ export function generateMockActorVerifyRecords(
       priority,
       submitter: SUBMITTERS[Math.floor(random() * SUBMITTERS.length)],
       submitTime,
-      verifier: done ? VERIFIERS[Math.floor(random() * VERIFIERS.length)] : '',
-      verifyTime: done
-        ? dayjs(submitTime)
-          .add(Math.floor(random() * 48) + 1, 'hour')
-          .format('YYYY-MM-DD HH:mm:ss')
-        : '',
+      verifier: '',
+      verifyTime: '',
       remark,
       attachment: `${actor.name}-${verifyType}.pdf`,
       // 老的证件类核验记录:手动发起、无素材关联
       trigger: 'DOCUMENT',
-      conclusion: done ? 'MANUAL' : 'AUTO',
+      // 自动核验结果,初始均未经过人工复核
+      conclusion: 'AUTO',
+      autoStatus: status,
+      autoRemark: remark,
+      reopened: false,
       photoUrl: actor.avatar,
       reportRole: '素材出镜',
       reportLocked: true,
       batchCode: BATCH_CODES[i % BATCH_CODES.length],
-      batchName: BATCH_NAMES[i % BATCH_NAMES.length],
+      batchName: BATCH_NAMES[i % BATCH_CODES.length],
     })
   }
 

@@ -103,24 +103,24 @@ export async function getFaceMatchJob(jobId: string): Promise<FaceMatchJob | und
 }
 
 /**
- * 依据比对结果 + 阈值给出核验结论。
+ * 依据比对结果 + 阈值给出自动核验结论。
+ * 自动核验结果只有三种:一致 / 不一致 / 疑似不符。
  * 判定规则:
- *   未检出人脸        → 无法判断
- *   得分 ≥ 高阈值    → 已确认一致(系统辅助)
- *   得分 < 低阈值    → 疑似不符(系统辅助)
- *   落在中间区间      → 待人工复核
+ *   得分 ≥ 高阈值                     → 一致
+ *   得分 < 低阈值                     → 疑似不符
+ *   其余(灰区 / 未检出人脸 / 未完成) → 不一致
  */
 export function concludeFaceMatch(result?: FaceMatchResult): {
   status: ActorVerifyStatus
   remark: string
 } {
   if (!result) {
-    return { status: 'PENDING', remark: '比对未完成,等待人工复核' }
+    return { status: 'INCONSISTENT', remark: '比对未完成,未识别到与报备参考照一致' }
   }
   if (!result.faceDetected) {
     return {
-      status: 'UNRESOLVED',
-      remark: '整段素材未检出人脸,无法判断是否为报备演员出镜',
+      status: 'INCONSISTENT',
+      remark: '整段素材未检出人脸,与报备参考照不一致',
     }
   }
   if (result.score >= FACE_MATCH_PASS_THRESHOLD) {
@@ -132,12 +132,12 @@ export function concludeFaceMatch(result?: FaceMatchResult): {
   if (result.score < FACE_MATCH_REJECT_THRESHOLD) {
     return {
       status: 'REJECTED',
-      remark: `关键帧最高相似度仅 ${(result.score * 100).toFixed(1)}%,与报备参考照不符`,
+      remark: `关键帧最高相似度仅 ${(result.score * 100).toFixed(1)}%,与报备参考照疑似不符`,
     }
   }
   return {
-    status: 'PENDING',
-    remark: `关键帧最高相似度 ${(result.score * 100).toFixed(1)}%,落在灰区,需人工复核`,
+    status: 'INCONSISTENT',
+    remark: `关键帧最高相似度 ${(result.score * 100).toFixed(1)}%,与报备参考照不一致`,
   }
 }
 

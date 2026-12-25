@@ -28,12 +28,10 @@ export const useActorStore = defineStore('actor', () => {
   /** 核验记录统计(按核验状态) */
   const verifyRecordCount = computed(() => {
     const map = {
-      PENDING: 0,
       VERIFYING: 0,
       PASSED: 0,
-      REJECTED: 0,
       INCONSISTENT: 0,
-      UNRESOLVED: 0,
+      REJECTED: 0,
     } as Record<string, number>
     for (const r of verifyRecords.value) {
       map[r.status] = (map[r.status] ?? 0) + 1
@@ -41,12 +39,12 @@ export const useActorStore = defineStore('actor', () => {
     return map
   })
 
-  /** 待处理(待人工复核 + 核验中 + 无法判断) */
+  /** 待处理(核验中 + 不一致 + 疑似不符，后两者需要人工复核) */
   const pendingVerifyCount = computed(
     () =>
-      verifyRecordCount.value.PENDING +
       verifyRecordCount.value.VERIFYING +
-      verifyRecordCount.value.UNRESOLVED,
+      verifyRecordCount.value.INCONSISTENT +
+      verifyRecordCount.value.REJECTED,
   )
 
   /** 核验批次(按批次编号归集) */
@@ -146,17 +144,21 @@ export const useActorStore = defineStore('actor', () => {
       verifier,
       conclusion,
       verifyTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+      reopened: false,
     })
   }
 
-  /** 撤销结论:回到待人工复核 */
+  /** 撤销人工结论:回退到自动核验结果 */
   function revokeVerifyConclusion(id: string) {
+    const record = verifyRecords.value.find((r) => r.id === id)
+    if (!record) return
     updateVerifyRecord(id, {
-      status: 'PENDING',
-      remark: '',
+      status: record.autoStatus ?? record.status,
+      remark: record.autoRemark ?? '',
       verifier: '',
       verifyTime: '',
       conclusion: 'AUTO',
+      reopened: false,
     })
   }
 

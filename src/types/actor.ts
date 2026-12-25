@@ -1,14 +1,12 @@
 // 演员管理 — 类型定义
 // 覆盖「档案管理」(演员基础档案)与「核验管理」(资质 / 身份 / 合约核验)两部分
 
-/** 演员核验状态 */
+/** 演员核验状态：核验中，以及自动核验/人工复核共用的三种结论 */
 export type ActorVerifyStatus =
-  | 'PENDING' // 待人工复核
   | 'VERIFYING' // 核验中
-  | 'PASSED' // 已确认一致
-  | 'REJECTED' // 疑似不符
+  | 'PASSED' // 一致
   | 'INCONSISTENT' // 不一致
-  | 'UNRESOLVED' // 无法判断
+  | 'REJECTED' // 疑似不符
 
 /** 核验优先级 */
 export type ActorVerifyPriority = 'HIGH' | 'NORMAL'
@@ -58,12 +56,10 @@ export const ACTOR_VERIFY_STATUS_MAP: Record<
   ActorVerifyStatus,
   { text: string; color: string }
 > = {
-  PENDING: { text: '待人工复核', color: 'orange' },
   VERIFYING: { text: '核验中', color: 'arcoblue' },
-  PASSED: { text: '已确认一致', color: 'green' },
-  REJECTED: { text: '疑似不符', color: 'red' },
+  PASSED: { text: '一致', color: 'green' },
   INCONSISTENT: { text: '不一致', color: 'orangered' },
-  UNRESOLVED: { text: '无法判断', color: 'gray' },
+  REJECTED: { text: '疑似不符', color: 'red' },
 }
 
 /** 触发方式文案 */
@@ -219,6 +215,12 @@ export interface ActorVerifyRecord {
   batchName?: string
   /** 自动人像比对结果 */
   match?: FaceMatchResult
+  /** 自动核验结论状态（撤销人工结论后回退用） */
+  autoStatus?: ActorVerifyStatus
+  /** 自动核验备注 */
+  autoRemark?: string
+  /** 自动核验一致的记录被撤销后，进入人工复核修改自动结论 */
+  reopened?: boolean
 }
 
 /** 档案查询条件 */

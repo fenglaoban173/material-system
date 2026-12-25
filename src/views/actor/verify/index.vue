@@ -35,11 +35,6 @@
           </button>
         </div>
 
-        <a-select v-model="sortBy" size="small" style="width: 100%; margin-bottom: 8px;">
-          <a-option value="PRIORITY">按优先级排序</a-option>
-          <a-option value="TIME">按提交时间排序</a-option>
-        </a-select>
-
         <div class="queue-list">
           <button
             v-for="record in queueRecords"
@@ -184,17 +179,15 @@
             :class="{
               'is-pass': currentRecord.status === 'PASSED',
               'is-reject': currentRecord.status === 'REJECTED' || currentRecord.status === 'INCONSISTENT',
-              'is-review': currentRecord.status === 'PENDING',
-              'is-unknown': currentRecord.status === 'UNRESOLVED',
+              'is-verifying': currentRecord.status === 'VERIFYING',
             }"
           >
             <icon-check-circle v-if="currentRecord.status === 'PASSED'" class="ab-icon" />
             <icon-close-circle v-else-if="currentRecord.status === 'REJECTED' || currentRecord.status === 'INCONSISTENT'" class="ab-icon" />
-            <icon-question-circle v-else-if="currentRecord.status === 'UNRESOLVED'" class="ab-icon" />
             <icon-exclamation-circle v-else class="ab-icon" />
             <div class="ab-body">
               <div class="ab-title">{{ assistTitle }}</div>
-              <div class="ab-desc">{{ currentRecord.remark || '等待人工给出结论' }}</div>
+              <div class="ab-desc">{{ currentRecord.remark || '核验任务处理中' }}</div>
             </div>
           </div>
         </template>
@@ -212,11 +205,11 @@
             <icon-safe />
             人工复核
           </span>
-          <a-tag v-if="currentRecord?.verifier" color="green" size="small">已留痕</a-tag>
+          <a-tag v-if="currentRecord?.conclusion === 'MANUAL' && currentRecord?.verifier" color="green" size="small">已留痕</a-tag>
         </div>
 
         <template v-if="currentRecord">
-          <!-- 已有结论 -->
+          <!-- 已有人工结论 -->
           <div v-if="currentRecord.conclusion === 'MANUAL' && currentRecord.verifier" class="rp-result">
             <div class="rp-card" :class="currentRecord.status === 'PASSED' ? 'is-pass' : 'is-reject'">
               <div class="rp-card-title">
@@ -228,8 +221,8 @@
                 {{ currentRecord.remark || '人工已给出结论' }}
               </div>
             </div>
-            <div class="rp-evidence">
-              {{ currentRecord.match?.faceDetected ? `关键帧最高相似度 ${(currentRecord.match.score * 100).toFixed(1)}%` : '未检出人脸' }}
+            <div v-if="currentRecord.match" class="rp-evidence">
+              {{ currentRecord.match.faceDetected ? `关键帧最高相似度 ${(currentRecord.match.score * 100).toFixed(1)}%` : '未检出人脸' }}
             </div>
             <div class="rp-meta">
               <icon-user /> {{ currentRecord.verifier }} · {{ shortTime(currentRecord.verifyTime) }}
@@ -244,14 +237,21 @@
             </a-button>
           </div>
 
-          <!-- 待给结论 -->
-          <div v-else class="rp-form">
+          <!-- 需要人工复核:自动核验为不一致/疑似不符,或已撤销自动核验结论 -->
+          <div
+            v-else-if="currentRecord.reopened || (currentRecord.conclusion === 'AUTO' && ['INCONSISTENT', 'REJECTED'].includes(currentRecord.status))"
+            class="rp-form"
+          >
+            <div class="rp-hint">
+              <template v-if="currentRecord.reopened">已撤销自动核验结果，请重新提交人工结论</template>
+              <template v-else>自动核验结果为「{{ actorVerifyStatusText(currentRecord.status) }}」，需人工复核</template>
+            </div>
             <div class="rp-field">
               <span class="rp-label"><span class="required-mark">*</span>人工结论</span>
               <a-radio-group v-model="reviewForm.status" type="button">
-                <a-radio value="PASSED">已确认一致</a-radio>
-                <a-radio value="REJECTED">疑似不符</a-radio>
+                <a-radio value="PASSED">一致</a-radio>
                 <a-radio value="INCONSISTENT">不一致</a-radio>
+                <a-radio value="REJECTED">疑似不符</a-radio>
               </a-radio-group>
             </div>
             <div class="rp-field">
@@ -267,6 +267,18 @@
             </div>
             <a-button type="primary" long class="rp-next" @click="handleReview">提交人工结论</a-button>
           </div>
+
+          <!-- 自动核验一致:不需要人工复核 -->
+          <div v-else-if="currentRecord.status === 'PASSED'" class="rp-auto-pass">
+            <div class="rp-empty">自动核验结果为「一致」，无需人工复核</div>
+            <a-button long class="rp-revoke" @click="handleRevokeAutoPass">
+              <template #icon><IconUndo /></template>
+              撤销结论
+            </a-button>
+          </div>
+
+          <!-- 核验中 -->
+          <div v-else class="rp-empty">核验中，暂未生成核验结果</div>
         </template>
 
         <div v-else class="rp-empty">选择素材后可在此给出人工结论</div>
@@ -349,7 +361,6 @@ import {
   IconExclamationCircle,
   IconInfoCircle,
   IconPlayArrow,
-  IconQuestionCircle,
   IconRight,
   IconSafe,
   IconUndo,
@@ -376,14 +387,16 @@ import {
 const store = useActorStore()
 
 /** 队列分组 */
-const TABS: { key: 'ALL' | 'PENDING' | 'DONE'; label: string }[] = [
+type VerifyTabKey = 'ALL' | 'VERIFYING' | 'PASSED' | 'INCONSISTENT' | 'REJECTED'
+const TABS: { key: VerifyTabKey; label: string }[] = [
   { key: 'ALL', label: '全部' },
-  { key: 'PENDING', label: '待处理' },
-  { key: 'DONE', label: '已处理' },
+  { key: 'VERIFYING', label: '核验中' },
+  { key: 'PASSED', label: '一致' },
+  { key: 'INCONSISTENT', label: '不一致' },
+  { key: 'REJECTED', label: '疑似不符' },
 ]
 
-const activeTab = ref<'ALL' | 'PENDING' | 'DONE'>('ALL')
-const sortBy = ref<'PRIORITY' | 'TIME'>('PRIORITY')
+const activeTab = ref<VerifyTabKey>('ALL')
 const batchCode = ref('')
 const currentRecord = ref<ActorVerifyRecord | null>(null)
 const activeKeyframeIndex = ref(0)
@@ -396,33 +409,19 @@ const batchRecords = computed(() => {
   return store.verifyRecords.filter((r) => r.batchCode === batchCode.value)
 })
 
-/** 队列数据 */
+/** 队列数据:按状态筛选,默认按创建时间(submitTime)倒序 */
 const queueRecords = computed(() => {
   let list = batchRecords.value
-  if (activeTab.value === 'PENDING') {
-    list = list.filter((r) => ['PENDING', 'VERIFYING', 'UNRESOLVED'].includes(r.status))
-  } else if (activeTab.value === 'DONE') {
-    list = list.filter((r) => ['PASSED', 'REJECTED', 'INCONSISTENT'].includes(r.status))
+  if (activeTab.value !== 'ALL') {
+    list = list.filter((r) => r.status === activeTab.value)
   }
-  return [...list].sort((a, b) =>
-    sortBy.value === 'PRIORITY'
-      ? (a.priority === 'HIGH' ? 0 : 1) - (b.priority === 'HIGH' ? 0 : 1) ||
-        (a.submitTime < b.submitTime ? 1 : -1)
-      : a.submitTime < b.submitTime
-        ? 1
-        : -1,
-  )
+  return [...list].sort((a, b) => (a.submitTime < b.submitTime ? 1 : a.submitTime > b.submitTime ? -1 : 0))
 })
 
 /** 各分组条数 */
-function tabCount(key: 'ALL' | 'PENDING' | 'DONE'): number {
+function tabCount(key: VerifyTabKey): number {
   if (key === 'ALL') return batchRecords.value.length
-  if (key === 'PENDING') {
-    return batchRecords.value.filter((r) =>
-      ['PENDING', 'VERIFYING', 'UNRESOLVED'].includes(r.status),
-    ).length
-  }
-  return batchRecords.value.filter((r) => ['PASSED', 'REJECTED', 'INCONSISTENT'].includes(r.status)).length
+  return batchRecords.value.filter((r) => r.status === key).length
 }
 
 // ────────────────────────────── 详情 ──────────────────────────────
@@ -485,15 +484,16 @@ const assistTitle = computed(() => {
   if (r.status === 'PASSED') {
     return `当前画面 · 产品展示 (${kf ? formatClock(kf.at) : '--'})`
   }
-  if (r.status === 'REJECTED') return '与报备参考照不符'
   if (r.status === 'INCONSISTENT') return '与报备参考照不一致'
-  if (r.status === 'UNRESOLVED') return '整段素材未检出人脸'
-  return '落在灰区,需人工判断'
+  if (r.status === 'REJECTED') return '与报备参考照不符'
+  return '核验中'
 })
 
 function selectRecord(record: ActorVerifyRecord) {
   currentRecord.value = record
   activeKeyframeIndex.value = 0
+  reviewForm.status = record.status === 'VERIFYING' ? 'PASSED' : record.status
+  reviewForm.remark = ''
 }
 
 /** 切换批次后自动选中第一条 */
@@ -505,6 +505,16 @@ watch(
     }
   },
 )
+
+/** 切换筛选 tab 后，若当前选中记录不在筛选结果中，自动选中该分组第一条 */
+watch(activeTab, () => {
+  if (currentRecord.value && queueRecords.value.some((r) => r.id === currentRecord.value?.id)) {
+    return
+  }
+  const first = queueRecords.value[0] ?? null
+  if (first) selectRecord(first)
+  else currentRecord.value = null
+})
 
 // ────────────────────────────── 人工复核 ──────────────────────────────
 
@@ -526,27 +536,54 @@ function handleReview() {
   goNextPending()
 }
 
-/** 撤销结论 */
+/** 撤销人工结论 */
 function handleRevoke() {
   const record = currentRecord.value
   if (!record) return
   Modal.confirm({
     title: '撤销结论',
-    content: '撤销后该条将回到「待人工复核」,确认撤销吗?',
+    content: '撤销后该条将回到自动核验结果,确认撤销吗?',
     okText: '确定',
     cancelText: '取消',
     onOk: () => {
       store.revokeVerifyConclusion(record.id)
+      reviewForm.status = record.status === 'VERIFYING' ? 'PASSED' : record.status
+      reviewForm.remark = ''
       Message.success('已撤销结论')
     },
   })
 }
 
-/** 跳到下一条待处理 */
-function goNextPending() {
-  const pending = queueRecords.value.filter((r) =>
-    ['PENDING', 'VERIFYING', 'UNRESOLVED'].includes(r.status),
+/** 撤销自动核验一致结论，进入人工复核修改自动结果 */
+function handleRevokeAutoPass() {
+  const record = currentRecord.value
+  if (!record) return
+  Modal.confirm({
+    title: '撤销结论',
+    content: '撤销后可重新选择人工结论,确认撤销吗?',
+    okText: '确定',
+    cancelText: '取消',
+    onOk: () => {
+      store.updateVerifyRecord(record.id, { reopened: true })
+      reviewForm.status = 'PASSED'
+      reviewForm.remark = ''
+      Message.success('已撤销结论,请重新提交人工结论')
+    },
+  })
+}
+
+/** 需要人工复核的记录:自动核验为不一致/疑似不符,或自动一致结论被撤销后待重新提交 */
+function needsManualReview(r: ActorVerifyRecord): boolean {
+  return Boolean(
+    r.reopened ||
+      (r.conclusion === 'AUTO' && ['INCONSISTENT', 'REJECTED'].includes(r.status)),
   )
+}
+
+/** 跳到下一条待处理(切回「全部」,保证选中的记录在左侧可见) */
+function goNextPending() {
+  activeTab.value = 'ALL'
+  const pending = batchRecords.value.filter(needsManualReview)
   if (!pending.length) {
     Message.info('当前批次没有待处理记录')
     return
@@ -635,6 +672,9 @@ async function handlePushConfirm() {
       attachment: item.materialName,
       trigger: 'FACE_MATCH',
       conclusion: 'AUTO',
+      autoStatus: conclusion.status,
+      autoRemark: conclusion.remark,
+      reopened: false,
       materialId: item.materialId,
       materialName: item.materialName,
       materialThumb: item.materialThumb,
@@ -934,9 +974,8 @@ onMounted(() => {
 
     &.is-PASSED { background: #00b42a; }
     &.is-REJECTED { background: #f53f3f; }
-    &.is-PENDING { background: #ff7d00; }
+    &.is-INCONSISTENT { background: #ff5722; }
     &.is-VERIFYING { background: #165dff; }
-    &.is-UNRESOLVED { background: #86909c; }
   }
 
   .dh-meta {
@@ -1209,14 +1248,9 @@ onMounted(() => {
       border-left-color: #f53f3f;
     }
 
-    &.is-review {
-      background: #fff7e8;
-      border-left-color: #ff7d00;
-    }
-
-    &.is-unknown {
-      background: var(--color-fill-2);
-      border-left-color: #86909c;
+    &.is-verifying {
+      background: #e8f3ff;
+      border-left-color: #165dff;
     }
   }
 
@@ -1331,6 +1365,22 @@ onMounted(() => {
 
   .rp-revoke {
     color: var(--color-text-2);
+  }
+
+  .rp-hint {
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    border-radius: 6px;
+    background: #fff7e8;
+    font-size: 12px;
+    color: #d25f00;
+    line-height: 1.5;
+  }
+
+  .rp-auto-pass {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
 
   .rp-field {
