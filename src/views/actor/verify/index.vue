@@ -779,7 +779,7 @@ onMounted(() => {
 // 三栏工作台:三栏等高,详情区与左侧队列一样高
 .workbench {
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr) 320px;
+  grid-template-columns: 352px minmax(0, 1fr) 320px;
   gap: 12px;
   align-items: stretch;
 }
@@ -810,18 +810,19 @@ onMounted(() => {
 
   .queue-tabs {
     display: flex;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 2px;
+    flex-wrap: nowrap;
   }
 
   .qt {
     border: none;
     background: transparent;
-    padding: 4px 8px;
+    padding: 4px 6px;
     border-radius: 4px;
     font-size: 13px;
     color: var(--color-text-2);
     cursor: pointer;
+    white-space: nowrap;
 
     &:hover {
       background: var(--color-fill-2);
@@ -1485,7 +1486,7 @@ onMounted(() => {
 
 @media (max-width: 1280px) {
   .workbench {
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: 310px minmax(0, 1fr);
   }
 
   .review-panel {
