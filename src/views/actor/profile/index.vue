@@ -214,7 +214,6 @@
             <!-- 工具条 -->
             <div class="att-toolbar">
               <span class="att-count">共 {{ form.attachments.length }} 个附件</span>
-              <span class="att-hint">演示环境:附件仅在当前会话有效,刷新页面后会失效</span>
             </div>
 
             <!-- 附件列表 -->
@@ -1180,11 +1179,7 @@ onMounted(() => {
     font-weight: 500;
   }
 
-  .att-hint {
-    font-size: 12px;
-    color: var(--color-text-4);
-  }
-
+  
   .att-toolbar-actions {
     margin-left: auto;
     display: flex;
