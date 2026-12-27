@@ -655,7 +655,20 @@ function handleRevokeAutoPass() {
     okText: '确定',
     cancelText: '取消',
     onOk: () => {
-      store.updateVerifyRecord(record.id, { reopened: true, updatedActors: [] })
+      const revokeLog: ActorVerifyLog = {
+        id: `log_${Date.now()}_${(record.resultLogs?.length ?? 0) + 1}`,
+        kind: 'REVOKE',
+        action: '撤销自动核验结论',
+        operator: '王春雷',
+        time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+        status: record.status,
+        detail: '撤销自动核验「一致」结论，待重新提交人工复核',
+      }
+      store.updateVerifyRecord(record.id, {
+        reopened: true,
+        updatedActors: [],
+        resultLogs: [...(record.resultLogs ?? []), revokeLog],
+      })
       reviewForm.status = 'PASSED'
       reviewForm.remark = ''
       reviewForm.updatedActors = []
