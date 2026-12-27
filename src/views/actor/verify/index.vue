@@ -171,23 +171,38 @@
             </div>
           </div>
 
-          <!-- 系统辅助结论 -->
-          <div
-            class="assist-banner"
-            :class="{
-              'is-pass': currentRecord.status === 'PASSED',
-              'is-reject': currentRecord.status === 'REJECTED' || currentRecord.status === 'INCONSISTENT',
-              'is-verifying': currentRecord.status === 'VERIFYING',
-            }"
-          >
-            <icon-check-circle v-if="currentRecord.status === 'PASSED'" class="ab-icon" />
-            <icon-close-circle v-else-if="currentRecord.status === 'REJECTED' || currentRecord.status === 'INCONSISTENT'" class="ab-icon" />
-            <icon-exclamation-circle v-else class="ab-icon" />
-            <div class="ab-body">
-              <div class="ab-title">{{ assistTitle }}</div>
-              <div class="ab-desc">{{ currentRecord.remark || '核验任务处理中' }}</div>
+          <!-- 对比结果记录：自动比对结果与每次人工复核操作按时间追加，不覆盖 -->
+          <section class="result-records">
+            <div class="rr-head">
+              <span class="rr-title">对比结果记录</span>
+              <span class="rr-count">共 {{ resultRecords.length }} 条 · 历史记录不覆盖</span>
             </div>
-          </div>
+            <div class="rr-list">
+              <article
+                v-for="(log, idx) in resultRecords"
+                :key="log.id"
+                class="rr-item"
+                :class="logStatusTone(log.status)"
+              >
+                <span class="rr-index">{{ String(idx + 1).padStart(2, '0') }}</span>
+                <div class="rr-content">
+                  <div class="rr-headline">
+                    <span class="rr-status-tag">{{ actorVerifyStatusText(log.status) }}</span>
+                    <span class="rr-kind">{{ logKindText(log.kind) }}</span>
+                  </div>
+                  <div class="rr-detail">{{ log.detail }}</div>
+                  <div class="rr-meta">
+                    <span>用户名称：{{ log.operator }}</span>
+                    <span>提交时间：{{ log.time }}</span>
+                    <span>提交动作：{{ log.action }}</span>
+                  </div>
+                  <div v-if="log.updatedActors?.length" class="rr-actors">
+                    更新素材对应演员：{{ log.updatedActors.join('、') }}
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
         </template>
 
         <div v-else class="detail-empty">
@@ -374,7 +389,6 @@ import {
   IconCheckCircle,
   IconClockCircle,
   IconCloseCircle,
-  IconExclamationCircle,
   IconInfoCircle,
   IconPlayArrow,
   IconRight,
@@ -388,6 +402,8 @@ import { useActorStore } from '@/stores/actor'
 import {
   actorVerifyStatusColor,
   actorVerifyStatusText,
+  type ActorVerifyLog,
+  type ActorVerifyLogKind,
   type ActorVerifyRecord,
   type ActorVerifyStatus,
 } from '@/types/actor'
@@ -502,18 +518,50 @@ function keyframeLeft(at: number): number {
   return Math.min(100, Math.max(0, (at / duration) * 100))
 }
 
-/** 辅助结论标题 */
-const assistTitle = computed(() => {
+/** 对比结果记录：自动比对结果始终保留，人工复核提交与撤销记录按时间追加 */
+const resultRecords = computed<ActorVerifyLog[]>(() => {
   const r = currentRecord.value
-  if (!r) return ''
-  const kf = activeKeyframe.value
-  if (r.status === 'PASSED') {
-    return `当前画面 · 产品展示 (${kf ? formatClock(kf.at) : '--'})`
+  if (!r) return []
+  const autoStatus = r.autoStatus ?? r.status
+  const autoLog: ActorVerifyLog = {
+    id: `${r.id}_auto`,
+    kind: 'AUTO',
+    action: '自动比对',
+    operator: '系统',
+    time: r.match?.finishedAt || r.submitTime,
+    status: autoStatus,
+    detail: r.autoRemark || r.remark || '核验任务处理中',
   }
-  if (r.status === 'INCONSISTENT') return '与报备参考照不一致'
-  if (r.status === 'REJECTED') return '与报备参考照不符'
-  return '核验中'
+  const logs = [...(r.resultLogs ?? [])]
+  // 兼容没有历史记录数组的旧人工复核记录
+  if (r.conclusion === 'MANUAL' && r.verifier && !logs.some((l) => l.kind === 'MANUAL')) {
+    logs.unshift({
+      id: `${r.id}_manual`,
+      kind: 'MANUAL',
+      action: '提交人工复核',
+      operator: r.verifier,
+      time: r.verifyTime,
+      status: r.status,
+      detail: r.remark,
+      updatedActors: r.updatedActors?.length ? [...r.updatedActors] : undefined,
+    })
+  }
+  return [autoLog, ...logs]
 })
+
+/** 记录类型说明 */
+function logKindText(kind: ActorVerifyLogKind): string {
+  if (kind === 'AUTO') return '系统自动比对结果'
+  if (kind === 'MANUAL') return '人工复核结果'
+  return '结论变更记录'
+}
+
+/** 结果记录状态色 */
+function logStatusTone(status: ActorVerifyStatus): string {
+  if (status === 'PASSED') return 'is-pass'
+  if (status === 'INCONSISTENT' || status === 'REJECTED') return 'is-reject'
+  return 'is-verifying'
+}
 
 function selectRecord(record: ActorVerifyRecord) {
   currentRecord.value = record
@@ -1259,48 +1307,139 @@ onMounted(() => {
     white-space: nowrap;
   }
 
-  // 系统辅助结论
-  .assist-banner {
+  // 对比结果记录
+  .result-records {
     margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-neutral-3);
+  }
+
+  .rr-head {
     display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .rr-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text-2);
+  }
+
+  .rr-count {
+    font-size: 12px;
+    color: var(--color-text-4);
+    white-space: nowrap;
+  }
+
+  .rr-list {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rr-item {
+    display: flex;
+    align-items: flex-start;
     gap: 10px;
-    padding: 12px 16px;
+    padding: 10px 12px;
     border-radius: 6px;
-    background: #fff7e8;
-    border-left: 3px solid #ff7d00;
+    background: var(--color-fill-2);
+    border-left: 3px solid var(--color-neutral-4);
 
     &.is-pass {
-      background: #e8ffea;
+      background: #f2fbf4;
       border-left-color: #00b42a;
     }
 
     &.is-reject {
-      background: #ffece8;
-      border-left-color: #f53f3f;
+      background: #fff5f2;
+      border-left-color: #ff5722;
     }
 
     &.is-verifying {
-      background: #e8f3ff;
+      background: #f2f6ff;
       border-left-color: #165dff;
     }
   }
 
-  .ab-icon {
-    font-size: 18px;
-    margin-top: 2px;
-    color: #00b42a;
-  }
-
-  .ab-title {
-    font-size: 14px;
+  .rr-index {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
     font-weight: 600;
-    color: var(--color-text-1);
+    color: var(--color-text-3);
   }
 
-  .ab-desc {
-    margin-top: 2px;
+  .rr-content {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .rr-headline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .rr-status-tag {
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #165dff;
+    background: #e8f3ff;
+
+    .is-pass & {
+      color: #009a29;
+      background: #e8ffea;
+    }
+
+    .is-reject & {
+      color: #cb2634;
+      background: #ffece8;
+    }
+  }
+
+  .rr-kind {
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+
+  .rr-detail {
+    margin-top: 4px;
     font-size: 13px;
+    color: var(--color-text-1);
+    line-height: 1.5;
+    word-break: break-word;
+  }
+
+  .rr-meta {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-size: 12px;
+    color: var(--color-text-3);
+  }
+
+  .rr-actors {
+    margin-top: 6px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    background: #ffffff;
+    font-size: 12px;
     color: var(--color-text-2);
+    line-height: 1.5;
   }
 
   .detail-empty {

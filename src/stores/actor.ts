@@ -5,6 +5,7 @@ import {
   type ActorProfile,
   type ActorProfileQuery,
   type ActorVerifyConclusion,
+  type ActorVerifyLog,
   type ActorVerifyPayload,
   type ActorVerifyQuery,
   type ActorVerifyRecord,
@@ -139,14 +140,28 @@ export const useActorStore = defineStore('actor', () => {
     conclusion: ActorVerifyConclusion = 'MANUAL',
     updatedActors: string[] = [],
   ) {
+    const record = verifyRecords.value.find((r) => r.id === id)
+    if (!record) return
+    const verifyTime = dayjs().format('YYYY-MM-DD HH:mm:ss')
+    const log: ActorVerifyLog = {
+      id: `log_${Date.now()}_${(record.resultLogs?.length ?? 0) + 1}`,
+      kind: 'MANUAL',
+      action: '提交人工复核',
+      operator: verifier,
+      time: verifyTime,
+      status,
+      detail: remark,
+      updatedActors: updatedActors.length ? [...updatedActors] : undefined,
+    }
     updateVerifyRecord(id, {
       status,
       remark,
       verifier,
       conclusion,
       updatedActors,
-      verifyTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+      verifyTime,
       reopened: false,
+      resultLogs: [...(record.resultLogs ?? []), log],
     })
   }
 
@@ -154,6 +169,15 @@ export const useActorStore = defineStore('actor', () => {
   function revokeVerifyConclusion(id: string) {
     const record = verifyRecords.value.find((r) => r.id === id)
     if (!record) return
+    const log: ActorVerifyLog = {
+      id: `log_${Date.now()}_${(record.resultLogs?.length ?? 0) + 1}`,
+      kind: 'REVOKE',
+      action: '撤销人工结论',
+      operator: '王春雷',
+      time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+      status: record.autoStatus ?? record.status,
+      detail: '撤销人工复核结论，回退为自动核验结果',
+    }
     updateVerifyRecord(id, {
       status: record.autoStatus ?? record.status,
       remark: record.autoRemark ?? '',
@@ -162,6 +186,7 @@ export const useActorStore = defineStore('actor', () => {
       conclusion: 'AUTO',
       updatedActors: [],
       reopened: false,
+      resultLogs: [...(record.resultLogs ?? []), log],
     })
   }
 

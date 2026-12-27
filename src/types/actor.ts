@@ -162,6 +162,27 @@ export interface ActorProfile {
   updatedAt: string
 }
 
+/** 核验结果记录类型 */
+export type ActorVerifyLogKind = 'AUTO' | 'MANUAL' | 'REVOKE'
+
+/** 核验结果记录：自动比对、人工复核提交、撤销结论均按时间追加，不覆盖历史记录 */
+export interface ActorVerifyLog {
+  id: string
+  kind: ActorVerifyLogKind
+  /** 提交动作 */
+  action: string
+  /** 用户名称 / 操作人 */
+  operator: string
+  /** 提交时间 */
+  time: string
+  /** 本次动作对应的结论状态 */
+  status: ActorVerifyStatus
+  /** 具体内容说明 */
+  detail: string
+  /** 本次更新素材对应演员 */
+  updatedActors?: string[]
+}
+
 /** 演员核验记录 */
 export interface ActorVerifyRecord {
   id: string
@@ -223,6 +244,8 @@ export interface ActorVerifyRecord {
   reopened?: boolean
   /** 人工复核提交时更新的素材对应演员(可多选，非必填) */
   updatedActors?: string[]
+  /** 核验结果记录（追加式，不覆盖自动比对结果） */
+  resultLogs?: ActorVerifyLog[]
 }
 
 /** 档案查询条件 */
