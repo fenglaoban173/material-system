@@ -137,12 +137,14 @@ export const useActorStore = defineStore('actor', () => {
     remark: string,
     verifier: string,
     conclusion: ActorVerifyConclusion = 'MANUAL',
+    updatedActors: string[] = [],
   ) {
     updateVerifyRecord(id, {
       status,
       remark,
       verifier,
       conclusion,
+      updatedActors,
       verifyTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
       reopened: false,
     })
@@ -158,6 +160,7 @@ export const useActorStore = defineStore('actor', () => {
       verifier: '',
       verifyTime: '',
       conclusion: 'AUTO',
+      updatedActors: [],
       reopened: false,
     })
   }

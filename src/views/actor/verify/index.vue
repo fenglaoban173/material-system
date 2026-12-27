@@ -219,6 +219,9 @@
                 {{ currentRecord.remark || '人工已给出结论' }}
               </div>
             </div>
+            <div v-if="currentRecord.updatedActors?.length" class="rp-evidence">
+              更新素材对应演员：{{ currentRecord.updatedActors.join('、') }}
+            </div>
             <div v-if="currentRecord.match" class="rp-evidence">
               {{ currentRecord.match.faceDetected ? `关键帧最高相似度 ${(currentRecord.match.score * 100).toFixed(1)}%` : '未检出人脸' }}
             </div>
@@ -261,6 +264,21 @@
                 :auto-size="{ minRows: 3, maxRows: 5 }"
                 show-word-limit
                 allow-clear
+              />
+            </div>
+            <div class="rp-field">
+              <span class="rp-label">
+                更新素材对应演员
+                <span class="rp-optional">选填</span>
+              </span>
+              <a-select
+                v-model="reviewForm.updatedActors"
+                multiple
+                allow-search
+                allow-clear
+                :max-tag-count="2"
+                placeholder="请选择演员（可多选，非必填）"
+                :options="actorOptions"
               />
             </div>
             <a-button type="primary" long class="rp-next" @click="handleReview">提交人工结论</a-button>
@@ -381,6 +399,7 @@ import { FACE_MATCH_PASS_THRESHOLD } from '@/mock/face-match'
 import {
   materialDurationSeconds,
   pickVerifiableMaterials,
+  updateMaterialActors,
 } from '@/mock/material-lib'
 
 const store = useActorStore()
@@ -501,6 +520,7 @@ function selectRecord(record: ActorVerifyRecord) {
   activeKeyframeIndex.value = 0
   reviewForm.status = record.status === 'VERIFYING' ? 'PASSED' : record.status
   reviewForm.remark = ''
+  reviewForm.updatedActors = [...(record.updatedActors ?? [])]
 }
 
 /** 切换批次后自动选中第一条 */
@@ -525,9 +545,12 @@ watch([activeTab, actorKeyword], () => {
 
 // ────────────────────────────── 人工复核 ──────────────────────────────
 
+const actorOptions = computed(() => store.profiles.map((p) => ({ label: p.name, value: p.name })))
+
 const reviewForm = reactive({
   status: 'PASSED' as ActorVerifyStatus,
   remark: '',
+  updatedActors: [] as string[],
 })
 
 function handleReview() {
@@ -537,8 +560,20 @@ function handleReview() {
     Message.warning('请填写结论依据')
     return
   }
-  store.reviewVerify(record.id, reviewForm.status, reviewForm.remark.trim(), '王春雷')
+  const updatedActors = [...reviewForm.updatedActors]
+  store.reviewVerify(
+    record.id,
+    reviewForm.status,
+    reviewForm.remark.trim(),
+    '王春雷',
+    'MANUAL',
+    updatedActors,
+  )
+  if (record.materialId && updatedActors.length) {
+    updateMaterialActors(record.materialId, updatedActors)
+  }
   reviewForm.remark = ''
+  reviewForm.updatedActors = []
   Message.success('已提交人工结论')
   goNextPending()
 }
@@ -556,6 +591,7 @@ function handleRevoke() {
       store.revokeVerifyConclusion(record.id)
       reviewForm.status = record.status === 'VERIFYING' ? 'PASSED' : record.status
       reviewForm.remark = ''
+      reviewForm.updatedActors = []
       Message.success('已撤销结论')
     },
   })
@@ -571,9 +607,10 @@ function handleRevokeAutoPass() {
     okText: '确定',
     cancelText: '取消',
     onOk: () => {
-      store.updateVerifyRecord(record.id, { reopened: true })
+      store.updateVerifyRecord(record.id, { reopened: true, updatedActors: [] })
       reviewForm.status = 'PASSED'
       reviewForm.remark = ''
+      reviewForm.updatedActors = []
       Message.success('已撤销结论,请重新提交人工结论')
     },
   })
@@ -1386,6 +1423,12 @@ onMounted(() => {
     margin-bottom: 6px;
     font-size: 13px;
     color: var(--color-text-2);
+  }
+
+  .rp-optional {
+    margin-left: 4px;
+    font-size: 12px;
+    color: var(--color-text-4);
   }
 
   .required-mark {

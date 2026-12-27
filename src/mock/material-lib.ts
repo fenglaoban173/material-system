@@ -55,6 +55,15 @@ export function materialDurationSeconds(duration: string): number {
   return parts[0] || 0
 }
 
+/** 素材 ID(mat_1)→ 同步更新素材的对应演员列表 */
+export function updateMaterialActors(materialId: string, actors: string[]): boolean {
+  const rawId = materialId.replace(/^mat_/, '')
+  const material = materialListSeed.find((m) => String(m.id) === rawId)
+  if (!material) return false
+  material.actor = [...actors]
+  return true
+}
+
 /**
  * 挑出可参与人像核验的素材:
  * 审核已通过 + 素材状态可用 + 绑定了演员。

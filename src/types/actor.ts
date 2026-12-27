@@ -221,6 +221,8 @@ export interface ActorVerifyRecord {
   autoRemark?: string
   /** 自动核验一致的记录被撤销后，进入人工复核修改自动结论 */
   reopened?: boolean
+  /** 人工复核提交时更新的素材对应演员(可多选，非必填) */
+  updatedActors?: string[]
 }
 
 /** 档案查询条件 */
@@ -248,4 +250,6 @@ export interface ActorVerifyPayload {
   verifier: string
   /** 核验意见 */
   remark: string
+  /** 更新素材对应演员(可多选，非必填) */
+  updatedActors?: string[]
 }
