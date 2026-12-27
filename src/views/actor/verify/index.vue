@@ -546,7 +546,7 @@ const resultRecords = computed<ActorVerifyLog[]>(() => {
       updatedActors: r.updatedActors?.length ? [...r.updatedActors] : undefined,
     })
   }
-  return [autoLog, ...logs]
+  return [autoLog, ...logs].sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')))
 })
 
 /** 记录类型说明 */
