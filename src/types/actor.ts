@@ -136,8 +136,6 @@ export interface ActorProfile {
   id: string
   /** 姓名(真实姓名) */
   name: string
-  /** 艺名 */
-  stageName: string
   /** 性别 */
   gender: '男' | '女'
   /** 出生日期 */
@@ -163,7 +161,7 @@ export interface ActorProfile {
 }
 
 /** 核验结果记录类型 */
-export type ActorVerifyLogKind = 'AUTO' | 'MANUAL' | 'REVOKE'
+export type ActorVerifyLogKind = 'AUTO' | 'MANUAL' | 'MANUAL_MATCH' | 'REVOKE'
 
 /** 核验结果记录：自动比对、人工复核提交、撤销结论均按时间追加，不覆盖历史记录 */
 export interface ActorVerifyLog {
@@ -246,11 +244,66 @@ export interface ActorVerifyRecord {
   updatedActors?: string[]
   /** 核验结果记录（追加式，不覆盖自动比对结果） */
   resultLogs?: ActorVerifyLog[]
+  /** 对比结果来源（MANUAL：人工复核新增绑定演员时默认生成的人工比对结果） */
+  compareSource?: 'AUTO' | 'MANUAL'
+  /** 对比结果记录中自动比对结果的提交动作（默认「自动比对」；人工复核新增演员为「人工比对」） */
+  compareAction?: string
+  /** 对比结果记录中的描述（默认使用 autoRemark；人工比对可自定义） */
+  compareDetail?: string
+  /** 对比结果记录中的操作人（默认「系统」） */
+  compareOperator?: string
+  /** 是否已读（点击该演员 tab 后标记；当前素材下所有演员 tab 都已读，素材才算已读） */
+  read?: boolean
+  /** 是否已解除与当前素材的绑定（保留历史详情，仍参与素材综合状态计算） */
+  unbound?: boolean
+  /** 解除绑定时间 */
+  unboundAt?: string
+}
+
+/**
+ * 素材核验任务：一个素材一条任务，任务下每个绑定演员各有一份对比详情。
+ */
+export interface MaterialVerifyTask {
+  id: string
+  /** 关联素材 ID */
+  materialId: string
+  /** 素材名称 */
+  materialName: string
+  /** 素材封面 */
+  materialThumb?: string
+  /** 素材视频地址 */
+  materialUrl?: string
+  /** 素材时长(秒) */
+  duration?: number
+  /** 批次编号 */
+  batchCode?: string
+  /** 批次名称 */
+  batchName?: string
+  /** 提交人 */
+  submitter: string
+  /** 提交时间 */
+  submitTime: string
+  /** 优先级 */
+  priority: ActorVerifyPriority
+  /** 任务综合状态（由全部演员详情聚合，已解除绑定的历史详情仍参与计算） */
+  status: ActorVerifyStatus
+  /** 人员对比详情 */
+  records: ActorVerifyRecord[]
+}
+
+/** 按优先级聚合素材任务综合状态：核验中 > 不一致 > 疑似不符 > 一致 */
+export function aggregateMaterialVerifyStatus(
+  records: Pick<ActorVerifyRecord, 'status'>[],
+): ActorVerifyStatus {
+  if (records.some((r) => r.status === 'VERIFYING')) return 'VERIFYING'
+  if (records.some((r) => r.status === 'INCONSISTENT')) return 'INCONSISTENT'
+  if (records.some((r) => r.status === 'REJECTED')) return 'REJECTED'
+  return 'PASSED'
 }
 
 /** 档案查询条件 */
 export interface ActorProfileQuery {
-  /** 姓名 / 艺名 / 手机号 模糊匹配 */
+  /** 姓名 / 手机号 模糊匹配 */
   keyword?: string
 }
 

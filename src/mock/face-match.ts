@@ -126,6 +126,37 @@ export function simulateFaceMatch(input: FaceMatchInput): FaceMatchResult {
   }
 }
 
+/**
+ * 生成默认「一致」的演示比对结果。
+ * 用于人工复核更新素材绑定演员时新增的演员：默认生成一致的自动比对结果。
+ */
+export function createPassedFaceMatch(duration = 15): FaceMatchResult {
+  const safeDuration = duration || 15
+  const sampled = Math.min(30, Math.max(1, Math.ceil(safeDuration / 2)))
+  const scores = [0.89, 0.91, 0.88]
+  const keyframes: FaceKeyFrame[] = scores.map((score, i) => ({
+    at: Math.round(((i + 1) / 4) * safeDuration),
+    score,
+    faceDetected: true,
+    box: {
+      x: 42,
+      y: 26,
+      width: 22,
+      height: 32,
+    },
+    label: '与参考一致',
+  }))
+  return {
+    score: 0.91,
+    faceDetected: true,
+    sampled,
+    faces: 3,
+    keyframes,
+    engine: FACE_MATCH_ENGINE,
+    finishedAt: nowText(),
+  }
+}
+
 /** 当前时间文本 */
 function nowText(): string {
   const d = new Date()

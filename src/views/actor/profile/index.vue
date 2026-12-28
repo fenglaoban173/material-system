@@ -6,7 +6,7 @@
         <span class="filter-label">演员</span>
         <a-input
           v-model="filters.keyword"
-          placeholder="姓名 / 艺名 / 手机号"
+          placeholder="姓名 / 手机号"
           style="width: 200px;"
           allow-clear
         />
@@ -134,9 +134,6 @@
           <a-form-item label="姓名" required>
             <a-input v-model="form.name" placeholder="请输入真实姓名" />
           </a-form-item>
-          <a-form-item label="艺名">
-            <a-input v-model="form.stageName" placeholder="请输入艺名" />
-          </a-form-item>
 
           <a-form-item label="性别">
             <a-select v-model="form.gender">
@@ -178,8 +175,51 @@
           />
         </a-form-item>
 
+        <a-form-item label="演员照片" required :disabled="false">
+          <div class="photo-panel">
+            <input
+              ref="photoInputRef"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              style="display: none;"
+              @change="handlePhotoFileChange"
+            />
+            <div v-if="form.avatar" class="photo-item">
+              <img class="photo-thumb" :src="form.avatar" alt="演员照片" />
+              <div class="photo-info">
+                <div class="photo-title">演员照片</div>
+                <div class="photo-meta">已上传 1 张 · 支持 JPG / PNG / WEBP</div>
+                <div v-if="drawerMode !== 'view'" class="photo-actions">
+                  <a-button size="small" @click="triggerPhotoInput">
+                    <template #icon><IconUpload /></template>
+                    更换照片
+                  </a-button>
+                  <a-button size="small" status="danger" @click="removePhoto">删除</a-button>
+                </div>
+              </div>
+            </div>
+            <div
+              v-else-if="drawerMode !== 'view'"
+              class="photo-dropzone"
+              :class="{ 'drag-over': isPhotoDragging }"
+              @click="triggerPhotoInput"
+              @dragenter.prevent="onPhotoDragEnter"
+              @dragleave.prevent="onPhotoDragLeave"
+              @dragover.prevent="onPhotoDragOver"
+              @drop.prevent="handlePhotoDrop"
+            >
+              <icon-upload class="photo-dz-icon" />
+              <div class="photo-dz-text">
+                <div class="photo-dz-tip">点击或拖拽上传演员照片</div>
+                <div class="photo-dz-meta">支持 JPG / PNG / WEBP，单张不超过 10MB，仅支持上传 1 张</div>
+              </div>
+            </div>
+            <div v-else class="photo-empty">暂无照片</div>
+          </div>
+        </a-form-item>
+
         <!-- 附件项不继承表单的只读禁用:查看态下「预览 / 下载」仍需可点击 -->
-        <a-form-item label="附件" :disabled="false">
+        <a-form-item label="肖像使用权协议附件" required :disabled="false">
           <div class="att-panel" tabindex="0" @paste="handleAttachmentPaste">
             <!-- 拖拽区(只读态不渲染) -->
             <div
@@ -209,7 +249,7 @@
 
             <!-- 工具条 -->
             <div class="att-toolbar">
-              <span class="att-count">共 {{ form.attachments.length }} 个附件</span>
+              <span class="att-count">共 {{ form.attachments.length }} 个协议附件</span>
             </div>
 
             <!-- 附件列表 -->
@@ -244,7 +284,7 @@
                 </div>
               </div>
             </div>
-            <div v-else class="att-empty">暂无附件</div>
+            <div v-else class="att-empty">暂无协议附件</div>
           </div>
         </a-form-item>
       </a-form>
@@ -387,7 +427,6 @@ const drawerTitle = computed(() => {
 const form = reactive({
   id: '',
   name: '',
-  stageName: '',
   gender: '男' as '男' | '女',
   birthDate: '',
   idCard: '',
@@ -403,7 +442,6 @@ const form = reactive({
 function resetForm() {
   form.id = ''
   form.name = ''
-  form.stageName = ''
   form.gender = '男'
   form.birthDate = ''
   form.idCard = ''
@@ -413,6 +451,7 @@ function resetForm() {
   form.endDate = ''
   form.avatar = ''
   form.remark = ''
+  invalidatePhotoRead()
   // 抽屉的 unmount-on-close 只卸载 DOM,组件级 form 不会被重置 —— 必须手动清空,
   // 否则「编辑态关闭后再点新增演员」会把上一个演员的附件一起提交
   form.attachments = []
@@ -450,7 +489,6 @@ function switchToEdit() {
 function fillForm(record: ActorProfile) {
   form.id = record.id
   form.name = record.name
-  form.stageName = record.stageName
   form.gender = record.gender
   form.birthDate = record.birthDate
   form.idCard = record.idCard
@@ -465,6 +503,7 @@ function fillForm(record: ActorProfile) {
 }
 
 function handleDrawerClose() {
+  invalidatePhotoRead()
   releaseSessionFiles()
   drawerVisible.value = false
 }
@@ -474,11 +513,18 @@ function handleSubmit() {
     Message.warning('请填写演员姓名')
     return
   }
+  if (!form.avatar) {
+    Message.warning('请上传演员照片')
+    return
+  }
+  if (!form.attachments.length) {
+    Message.warning('请上传肖像使用权协议附件')
+    return
+  }
 
   const profile: ActorProfile = {
     id: form.id || `actor_${Date.now()}`,
     name: form.name.trim(),
-    stageName: form.stageName.trim() || form.name.trim(),
     gender: form.gender,
     birthDate: form.birthDate,
     idCard: form.idCard,
@@ -504,6 +550,97 @@ function handleSubmit() {
   Message.success(drawerMode.value === 'edit' ? '档案已保存' : '演员已新增')
   drawerVisible.value = false
   handleSearch()
+}
+
+// ────────────────────────────── 演员照片 ──────────────────────────────
+
+/** 演员照片大小上限 */
+const MAX_PHOTO_SIZE = 10 * 1024 * 1024
+/** 仅允许常见静态照片格式 */
+const PHOTO_EXTS = ['.jpg', '.jpeg', '.png', '.webp']
+
+const photoInputRef = ref<HTMLInputElement | null>(null)
+const isPhotoDragging = ref(false)
+let photoDragDepth = 0
+/** 用于取消未完成的 FileReader，避免关闭/重置后回填旧照片 */
+let photoReadSeq = 0
+
+function invalidatePhotoRead() {
+  photoReadSeq += 1
+  photoDragDepth = 0
+  isPhotoDragging.value = false
+}
+
+function triggerPhotoInput() {
+  if (drawerMode.value === 'view') return
+  photoInputRef.value?.click()
+}
+
+function handlePhotoFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (files.length) addPhotoFile(files[0])
+}
+
+function onPhotoDragEnter() {
+  photoDragDepth += 1
+  isPhotoDragging.value = true
+}
+
+function onPhotoDragLeave() {
+  photoDragDepth -= 1
+  if (photoDragDepth <= 0) {
+    photoDragDepth = 0
+    isPhotoDragging.value = false
+  }
+}
+
+function onPhotoDragOver() {
+  if (!isPhotoDragging.value) isPhotoDragging.value = true
+}
+
+function handlePhotoDrop(e: DragEvent) {
+  photoDragDepth = 0
+  isPhotoDragging.value = false
+  if (drawerMode.value === 'view') return
+  const files = Array.from(e.dataTransfer?.files || [])
+  if (!files.length) {
+    Message.warning('未识别到可上传的照片')
+    return
+  }
+  if (files.length > 1) Message.warning('演员照片仅支持上传 1 张，已使用第一张')
+  addPhotoFile(files[0])
+}
+
+/** 校验并读取演员照片（单张，转成 DataURL 存入档案头像） */
+function addPhotoFile(file: File) {
+  const ext = fileExt(file.name)
+  if (!PHOTO_EXTS.includes(ext) || (file.type && !file.type.startsWith('image/'))) {
+    Message.warning('演员照片仅支持 JPG / PNG / WEBP 格式')
+    return
+  }
+  if (file.size > MAX_PHOTO_SIZE) {
+    Message.warning('演员照片大小不能超过 10MB')
+    return
+  }
+  const seq = ++photoReadSeq
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (seq !== photoReadSeq) return
+    form.avatar = String(reader.result || '')
+    Message.success('演员照片已上传')
+  }
+  reader.onerror = () => {
+    if (seq !== photoReadSeq) return
+    Message.error('演员照片读取失败，请重试')
+  }
+  reader.readAsDataURL(file)
+}
+
+function removePhoto() {
+  invalidatePhotoRead()
+  form.avatar = ''
 }
 
 // ────────────────────────────── 附件 ──────────────────────────────
@@ -648,7 +785,7 @@ function addAttachmentFiles(files: File[]) {
     added += 1
   }
 
-  if (added) Message.success(`已添加 ${added} 个附件`)
+  if (added) Message.success(`已添加 ${added} 个协议附件`)
   if (rejected.length) {
     const shown = rejected.slice(0, 5).join('、')
     const more = rejected.length > 5 ? ` 等 ${rejected.length} 项` : ''
@@ -699,7 +836,7 @@ function handleAttachmentPaste(e: ClipboardEvent) {
  */
 function removeAttachment(att: ActorAttachment) {
   Modal.confirm({
-    title: '确认删除附件',
+    title: '确认删除协议附件',
     content: `确认从档案中移除「${att.name}」吗？`,
     okText: '确定',
     cancelText: '取消',
@@ -1075,6 +1212,105 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+// 演员照片上传:单张，高度与协议附件拖拽区保持相近但更紧凑
+.photo-panel {
+  width: 100%;
+  min-width: 0;
+}
+
+.photo-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 2px dashed var(--color-neutral-4);
+  border-radius: 8px;
+  padding: 18px 20px;
+  text-align: left;
+  background: var(--color-fill-1);
+  transition: all 0.2s;
+  cursor: pointer;
+
+  &:hover,
+  &.drag-over {
+    border-color: var(--color-primary-6);
+    background: var(--color-primary-1);
+  }
+
+  .photo-dz-icon {
+    font-size: 28px;
+    color: #8c9bab;
+    flex-shrink: 0;
+  }
+
+  .photo-dz-tip {
+    font-size: 13px;
+    color: var(--color-text-2);
+    margin-bottom: 4px;
+  }
+
+  .photo-dz-meta {
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+}
+
+.photo-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border: 1px solid var(--color-neutral-3);
+  border-radius: 8px;
+  background: #ffffff;
+
+  .photo-thumb {
+    width: 96px;
+    height: 120px;
+    border-radius: 6px;
+    object-fit: cover;
+    object-position: center top;
+    border: 1px solid var(--color-neutral-3);
+    background: var(--color-fill-1);
+    flex-shrink: 0;
+  }
+
+  .photo-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .photo-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--color-text-1);
+  }
+
+  .photo-meta {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--color-text-4);
+  }
+
+  .photo-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
+}
+
+.photo-empty {
+  padding: 20px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-4);
 }
 
 // 附件区:占满表单项宽度,拖拽区随抽屉宽度自适应

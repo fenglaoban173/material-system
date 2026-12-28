@@ -5,26 +5,20 @@
       <div class="head-left">
         <h2 class="page-title">核验队列</h2>
       </div>
-      <div class="head-right">
-        <a-button type="primary" @click="openPushModal">
-          <template #icon><IconUpload /></template>
-          模拟素材推送
-        </a-button>
-      </div>
-    </div>
+          </div>
 
     <div class="workbench">
       <!-- 左:核验队列 -->
       <aside class="queue-panel">
         <div class="queue-head">
           <span class="queue-title">素材列表</span>
-          <a-tag color="arcoblue" size="small">{{ queueRecords.length }} 条</a-tag>
+          <a-tag color="arcoblue" size="small">{{ queueTasks.length }} 条</a-tag>
         </div>
 
         <a-input
           v-model="actorKeyword"
           class="queue-search"
-          placeholder="搜索演员姓名"
+          placeholder="搜索素材名称或者演员名称"
           allow-clear
           size="small"
         >
@@ -47,29 +41,29 @@
 
         <div class="queue-list">
           <button
-            v-for="record in queueRecords"
-            :key="record.id"
+            v-for="task in queueTasks"
+            :key="task.id"
             type="button"
             class="qi"
-            :class="{ active: currentRecord?.id === record.id }"
-            @click="selectRecord(record)"
+            :class="{ active: currentTask?.id === task.id }"
+            @click="selectTask(task, '', true)"
           >
             <div class="qi-body">
-              <div class="qi-name">{{ record.actorName }}</div>
-              <div class="qi-created">创建于 {{ createTimeText(record.submitTime) }}</div>
+              <div class="qi-name" :title="task.materialName">{{ task.materialName }}</div>
+              <div class="qi-created">提交于 {{ createTimeText(task.submitTime) }}</div>
             </div>
             <a-tag
               size="small"
-              :color="actorVerifyStatusColor(record.status)"
+              :color="isTaskRead(task) ? 'gray' : 'arcoblue'"
               class="qi-status"
             >
-              {{ actorVerifyStatusText(record.status) }}
+              {{ isTaskRead(task) ? '已读' : '未读' }}
             </a-tag>
           </button>
 
-          <div v-if="!queueRecords.length" class="queue-empty">
+          <div v-if="!queueTasks.length" class="queue-empty">
             <IconSafe />
-            <div>该批次暂无核验记录</div>
+            <div>该批次暂无核验任务</div>
           </div>
         </div>
       </aside>
@@ -79,30 +73,48 @@
         <template v-if="currentRecord">
           <div class="detail-head">
             <div class="dh-title-row">
-              <div class="dh-actions">
-                <span class="dh-status">
-                  <span class="dot" :class="`is-${currentRecord.status}`" />
-                  {{ actorVerifyStatusText(currentRecord.status) }}
+              <div class="dh-title-left">
+                <span class="dh-material-name" :title="materialDisplayName">{{ materialDisplayName }}</span>
+                <span class="dh-submit-time">
+                  <icon-calendar />
+                  提交于 {{ shortTime(currentTask?.submitTime ?? currentRecord.submitTime) }}
                 </span>
+              </div>
+              <div class="dh-actions">
                 <a-button size="small" @click="openSourceModal">
                   <template #icon><IconPlayArrow /></template>
                   查看原片
                 </a-button>
               </div>
             </div>
-            <div class="dh-meta">
-              <span class="dh-meta-item">
-                <icon-user />
-                {{ currentRecord.actorName }}
-              </span>
-              <span class="dh-meta-item">
-                <icon-clock-circle />
-                时长 {{ formatDuration(currentRecord.duration) }}
-              </span>
-              <span class="dh-meta-item">
-                <icon-calendar />
-                提交于 {{ shortTime(currentRecord.submitTime) }}
-              </span>
+
+            <!-- 同一素材下按绑定演员切换对比详情 -->
+            <div v-if="currentTask" class="actor-tabs">
+              <button
+                v-for="rec in currentTask.records"
+                :key="rec.id"
+                type="button"
+                class="actor-tab"
+                :class="{
+                  active: currentRecord?.id === rec.id,
+                  unbound: rec.unbound,
+                  [`is-${rec.status}`]: !rec.unbound,
+                }"
+                @click="selectActor(rec)"
+              >
+                <img
+                  v-if="rec.photoUrl"
+                  class="at-avatar"
+                  :src="rec.photoUrl"
+                  :alt="rec.actorName"
+                />
+                <span class="at-main">
+                  <span class="at-name">{{ rec.actorName }}</span>
+                  <span class="at-status">
+                    {{ rec.unbound ? '已解除绑定' : actorVerifyStatusText(rec.status) }}
+                  </span>
+                </span>
+              </button>
             </div>
           </div>
 
@@ -129,24 +141,47 @@
             <div class="cmp-cell">
               <div class="cmp-title">
                 <span class="cmp-name" :title="materialDisplayName">{{ materialDisplayName }}</span>
-                <span v-if="activeKeyframe" class="cmp-tag">关键帧 {{ formatClock(activeKeyframe.at) }}</span>
-                <span v-if="currentRecord.match" class="cmp-tag is-demo">演示画面</span>
+                <template v-if="!isManualCompare">
+                  <span v-if="activeKeyframe" class="cmp-tag">关键帧 {{ formatClock(activeKeyframe.at) }}</span>
+                </template>
               </div>
-              <div class="cmp-frame cmp-frame-shot">
-                <div v-if="frameImage" class="shot-holder">
-                  <img :src="frameImage" alt="素材出镜画面" />
-                  <!-- 人脸检测框:相对图片本身定位,不受留白影响 -->
-                  <div
-                    v-if="activeKeyframe?.box"
-                    class="face-box"
-                    :class="{ matched: isFrameMatched }"
-                    :style="faceBoxStyle"
-                  >
-                    <span class="face-box-label">{{ activeKeyframe.label }}</span>
+              <div class="cmp-frame cmp-frame-shot" :class="{ 'is-video': isManualCompare }">
+                <!-- 人工复核新增演员：无关键帧数据，右侧直接播放原视频（图片素材回退素材原图） -->
+                <template v-if="isManualCompare">
+                  <video
+                    v-if="currentRecord.materialUrl"
+                    :src="currentRecord.materialUrl"
+                    controls
+                    playsinline
+                    preload="metadata"
+                    class="compare-video"
+                  />
+                  <img
+                    v-else-if="currentRecord.materialThumb"
+                    :src="currentRecord.materialThumb"
+                    alt="素材画面"
+                    class="compare-original-img"
+                  />
+                  <div v-else class="cmp-empty">暂无素材内容</div>
+                </template>
+                <template v-else-if="frameImage">
+                  <div class="shot-holder">
+                    <img :src="frameImage" alt="素材出镜画面" />
+                    <!-- 人脸检测框:相对图片本身定位,不受留白影响 -->
+                    <div
+                      v-if="activeKeyframe?.box"
+                      class="face-box"
+                      :class="{ matched: isFrameMatched }"
+                      :style="faceBoxStyle"
+                    >
+                      <span class="face-box-label">{{ activeKeyframe.label }}</span>
+                    </div>
                   </div>
-                </div>
+                </template>
                 <div v-else class="cmp-empty">暂无素材画面</div>
               </div>
+              <!-- 占位行：与左侧说明文字等高，保证左右两个矩形尺寸完全一致 -->
+              <div class="cmp-caption" aria-hidden="true"></div>
             </div>
           </div>
 
@@ -217,13 +252,27 @@
           <span class="rp-title">
             <icon-safe />
             人工复核
+            <span v-if="currentRecord" class="rp-actor">· {{ currentRecord.actorName }}</span>
           </span>
-          <a-tag v-if="currentRecord?.conclusion === 'MANUAL' && currentRecord?.verifier" color="green" size="small">已留痕</a-tag>
+          <a-tag v-if="currentRecord?.unbound" color="gray" size="small">已解除绑定</a-tag>
+          <a-tag v-else-if="currentRecord?.conclusion === 'MANUAL' && currentRecord?.verifier" color="green" size="small">已留痕</a-tag>
         </div>
 
         <template v-if="currentRecord">
+          <!-- 已解除绑定：保留历史对比详情，不再允许人工复核 -->
+          <div v-if="currentRecord.unbound" class="rp-unbound">
+            <icon-info-circle />
+            <div class="rp-unbound-title">该演员已解除与当前素材的绑定</div>
+            <div class="rp-unbound-desc">
+              仅保留其历史对比详情与结果记录，不再允许人工复核。
+            </div>
+            <div v-if="currentRecord.verifyTime" class="rp-unbound-time">
+              最近结论时间：{{ shortTime(currentRecord.verifyTime) }}
+            </div>
+          </div>
+
           <!-- 已有人工结论 -->
-          <div v-if="currentRecord.conclusion === 'MANUAL' && currentRecord.verifier" class="rp-result">
+          <div v-else-if="currentRecord.conclusion === 'MANUAL' && currentRecord.verifier" class="rp-result">
             <div class="rp-card" :class="currentRecord.status === 'PASSED' ? 'is-pass' : 'is-reject'">
               <div class="rp-card-title">
                 <icon-check-circle v-if="currentRecord.status === 'PASSED'" />
@@ -243,13 +292,9 @@
             <div class="rp-meta">
               <icon-user /> {{ currentRecord.verifier }} · {{ shortTime(currentRecord.verifyTime) }}
             </div>
-            <a-button type="primary" long class="rp-next" @click="goNextPending">
-              <template #icon><IconRight /></template>
-              查看下一条待处理
-            </a-button>
-            <a-button long class="rp-revoke" @click="handleRevoke">
+                        <a-button long class="rp-revoke" @click="handleRevoke">
               <template #icon><IconUndo /></template>
-              撤销结论
+              重新审核
             </a-button>
           </div>
 
@@ -301,15 +346,17 @@
 
           <!-- 自动核验一致:不需要人工复核 -->
           <div v-else-if="currentRecord.status === 'PASSED'" class="rp-auto-pass">
-            <div class="rp-empty">自动核验结果为「一致」，无需人工复核</div>
+            <div class="rp-empty">
+              {{ currentRecord.compareSource === 'MANUAL' ? '人工比对结果为「一致」，无需人工复核' : '自动核验结果为「一致」，无需人工复核' }}
+            </div>
             <a-button long class="rp-revoke" @click="handleRevokeAutoPass">
               <template #icon><IconUndo /></template>
-              撤销结论
+              重新审核
             </a-button>
           </div>
 
           <!-- 核验中 -->
-          <div v-else class="rp-empty">核验中，暂未生成核验结果</div>
+          <div v-else-if="!currentRecord.unbound" class="rp-empty">核验中，暂未生成核验结果</div>
         </template>
 
         <div v-else class="rp-empty">选择素材后可在此给出人工结论</div>
@@ -331,53 +378,10 @@
         playsinline
         class="source-video"
       />
-      <div v-else class="cmp-empty">演示数据没有原片地址</div>
+      <div v-else class="cmp-empty">暂无数据</div>
     </a-modal>
 
-    <!-- 模拟素材推送 -->
-    <a-modal
-      v-model:visible="pushVisible"
-      title="模拟素材推送"
-      :width="720"
-      ok-text="生成核验任务"
-      cancel-text="取消"
-      :on-before-ok="handlePushConfirm"
-      unmount-on-close
-    >
-      <div class="push-panel">
-        <div class="push-tip">
-          <icon-info-circle />
-          演示入口:真实环境由后端在「素材审核通过 + 绑定演员」时自动推送核验任务。
-        </div>
-
-        <div v-if="pushCandidates.length" class="push-list">
-          <a-checkbox-group v-model="pushChecked" class="push-items">
-            <label
-              v-for="item in pushCandidates"
-              :key="item.materialId"
-              class="push-item"
-              :class="{ disabled: !item.matched }"
-            >
-              <a-checkbox :value="item.materialId" :disabled="!item.matched" />
-              <img class="push-thumb" :src="item.materialThumb" :alt="item.materialName" />
-              <div class="push-meta">
-                <div class="push-name">{{ item.materialName }}</div>
-                <div class="push-sub">
-                  {{ item.actorName }}
-                  <template v-if="item.reportRole">· {{ item.reportRole }}</template>
-                  · {{ formatDuration(item.duration) }}
-                </div>
-              </div>
-              <a-tag v-if="!item.matched" color="gray" size="small">未匹配到演员档案</a-tag>
-              <a-tag v-else color="green" size="small">可推送</a-tag>
-            </label>
-          </a-checkbox-group>
-        </div>
-
-        <a-empty v-else description="暂无可推送的素材(需审核已通过且绑定了演员)" />
-      </div>
-    </a-modal>
-  </div>
+    </div>
 </template>
 
 <script setup lang="ts">
@@ -387,93 +391,114 @@ import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconCalendar,
   IconCheckCircle,
-  IconClockCircle,
   IconCloseCircle,
   IconInfoCircle,
   IconPlayArrow,
-  IconRight,
-  IconSafe,
+    IconSafe,
   IconSearch,
   IconUndo,
-  IconUpload,
   IconUser,
 } from '@arco-design/web-vue/es/icon'
 import { useActorStore } from '@/stores/actor'
 import {
-  actorVerifyStatusColor,
   actorVerifyStatusText,
+  type ActorProfile,
   type ActorVerifyLog,
   type ActorVerifyLogKind,
   type ActorVerifyRecord,
   type ActorVerifyStatus,
+  type MaterialVerifyTask,
 } from '@/types/actor'
 import {
   concludeFaceMatch,
   submitFaceMatchJob,
 } from '@/api/actor-verify'
 import { FACE_MATCH_PASS_THRESHOLD } from '@/mock/face-match'
-import {
-  materialDurationSeconds,
-  pickVerifiableMaterials,
-  updateMaterialActors,
-} from '@/mock/material-lib'
+import { updateMaterialActors } from '@/mock/material-lib'
 
 const store = useActorStore()
 
-/** 队列分组 */
-type VerifyTabKey = 'ALL' | 'VERIFYING' | 'PASSED' | 'INCONSISTENT' | 'REJECTED'
+/** 队列分组：全部 / 已读 / 未读 */
+type VerifyTabKey = 'ALL' | 'READ' | 'UNREAD'
 const TABS: { key: VerifyTabKey; label: string }[] = [
   { key: 'ALL', label: '全部' },
-  { key: 'VERIFYING', label: '核验中' },
-  { key: 'PASSED', label: '一致' },
-  { key: 'INCONSISTENT', label: '不一致' },
-  { key: 'REJECTED', label: '疑似不符' },
+  { key: 'READ', label: '已读' },
+  { key: 'UNREAD', label: '未读' },
 ]
 
 const activeTab = ref<VerifyTabKey>('ALL')
 const actorKeyword = ref('')
 const batchCode = ref('')
-const currentRecord = ref<ActorVerifyRecord | null>(null)
+/** 当前选中的素材核验任务 */
+const currentTask = ref<MaterialVerifyTask | null>(null)
+/** 当前选中的演员对比详情 ID */
+const activeResultId = ref('')
 const activeKeyframeIndex = ref(0)
+
+/** 当前演员对比详情（根据 activeResultId 从任务 records 中取） */
+const currentRecord = computed<ActorVerifyRecord | null>(() => {
+  const task = currentTask.value
+  if (!task) return null
+  return (
+    task.records.find((r) => r.id === activeResultId.value) ||
+    task.records.find((r) => !r.unbound) ||
+    task.records[0] ||
+    null
+  )
+})
 
 // ────────────────────────────── 队列 ──────────────────────────────
 
-/** 当前批次下的记录 */
-const batchRecords = computed(() => {
-  if (!batchCode.value) return store.verifyRecords
-  return store.verifyRecords.filter((r) => r.batchCode === batchCode.value)
-})
+/** 素材任务列表（一人一详情，素材任务统一展示） */
+const batchTasks = computed(() => store.verifyTasks)
 
-/** 按演员姓名搜索结果 */
-const searchRecords = computed(() => {
-  const kw = actorKeyword.value.trim()
-  if (!kw) return batchRecords.value
-  return batchRecords.value.filter((r) => r.actorName.includes(kw))
-})
-
-/** 队列数据:按演员姓名和状态筛选,默认按创建时间(submitTime)倒序 */
-const queueRecords = computed(() => {
-  let list = searchRecords.value
-  if (activeTab.value !== 'ALL') {
-    list = list.filter((r) => r.status === activeTab.value)
-  }
-  return [...list].sort((a, b) => (a.submitTime < b.submitTime ? 1 : a.submitTime > b.submitTime ? -1 : 0))
-})
-
-/** 各分组条数 */
-function tabCount(key: VerifyTabKey): number {
-  if (key === 'ALL') return searchRecords.value.length
-  return searchRecords.value.filter((r) => r.status === key).length
+/** 素材任务是否已读：当前素材下所有演员 tab 都点击过才算已读 */
+function isTaskRead(task: MaterialVerifyTask): boolean {
+  return task.records.length > 0 && task.records.every((r) => Boolean(r.read))
 }
+
+/** 按素材名称或演员名称搜索 */
+const searchTasks = computed(() => {
+  const kw = actorKeyword.value.trim().toLowerCase()
+  if (!kw) return batchTasks.value
+  return batchTasks.value.filter(
+    (t) =>
+      t.materialName.toLowerCase().includes(kw) ||
+      t.records.some((r) => r.actorName.toLowerCase().includes(kw)),
+  )
+})
+
+/** 队列数据：按已读/未读筛选，默认按提交时间倒序 */
+const queueTasks = computed(() => {
+  let list = searchTasks.value
+  if (activeTab.value === 'READ') list = list.filter((t) => isTaskRead(t))
+  if (activeTab.value === 'UNREAD') list = list.filter((t) => !isTaskRead(t))
+  return [...list].sort((a, b) =>
+    a.submitTime < b.submitTime ? 1 : a.submitTime > b.submitTime ? -1 : 0,
+  )
+})
+
+/** 各分组条数（按素材任务计） */
+function tabCount(key: VerifyTabKey): number {
+  if (key === 'ALL') return searchTasks.value.length
+  if (key === 'READ') return searchTasks.value.filter((t) => isTaskRead(t)).length
+  return searchTasks.value.filter((t) => !isTaskRead(t)).length
+}
+
 
 // ────────────────────────────── 详情 ──────────────────────────────
 
-/** 右侧比对列标题展示素材列表中的素材名称 */
+/** 右侧比对列标题展示素材名称 */
 const materialDisplayName = computed(() => {
+  const task = currentTask.value
+  if (task) return task.materialName || '素材名称'
   const r = currentRecord.value
   if (!r) return ''
   return r.materialName || r.target || '素材名称'
 })
+
+/** 是否为人工复核新增绑定演员生成的人工比对详情（无关键帧，右侧直接展示原视频） */
+const isManualCompare = computed(() => currentRecord.value?.compareSource === 'MANUAL')
 
 /** 关键帧 */
 const keyframes = computed(() => currentRecord.value?.match?.keyframes ?? [])
@@ -513,7 +538,7 @@ const faceBoxStyle = computed(() => {
 
 /** 关键帧在时间轴上的位置 */
 function keyframeLeft(at: number): number {
-  const duration = currentRecord.value?.duration ?? 0
+  const duration = currentTask.value?.duration ?? currentRecord.value?.duration ?? 0
   if (!duration) return 0
   return Math.min(100, Math.max(0, (at / duration) * 100))
 }
@@ -523,14 +548,17 @@ const resultRecords = computed<ActorVerifyLog[]>(() => {
   const r = currentRecord.value
   if (!r) return []
   const autoStatus = r.autoStatus ?? r.status
+  const manualCompare = r.compareSource === 'MANUAL'
   const autoLog: ActorVerifyLog = {
     id: `${r.id}_auto`,
-    kind: 'AUTO',
-    action: '自动比对',
-    operator: '系统',
+    kind: manualCompare ? 'MANUAL_MATCH' : 'AUTO',
+    action: r.compareAction || (manualCompare ? '人工比对' : '自动比对'),
+    operator: r.compareOperator || (manualCompare ? '王春雷' : '系统'),
     time: r.match?.finishedAt || r.submitTime,
     status: autoStatus,
-    detail: r.autoRemark || r.remark || '核验任务处理中',
+    detail: manualCompare
+      ? r.compareDetail || '人工复核更新绑定演员，判定与报备参考照一致'
+      : r.autoRemark || r.remark || '核验任务处理中',
   }
   const logs = [...(r.resultLogs ?? [])]
   // 兼容没有历史记录数组的旧人工复核记录
@@ -553,6 +581,7 @@ const resultRecords = computed<ActorVerifyLog[]>(() => {
 function logKindText(kind: ActorVerifyLogKind): string {
   if (kind === 'AUTO') return '系统自动比对结果'
   if (kind === 'MANUAL') return '人工复核结果'
+  if (kind === 'MANUAL_MATCH') return '人工比对结果'
   return '结论变更记录'
 }
 
@@ -563,17 +592,42 @@ function logStatusTone(status: ActorVerifyStatus): string {
   return 'is-verifying'
 }
 
-function selectRecord(record: ActorVerifyRecord) {
-  currentRecord.value = record
+/**
+ * 切换任务下的演员对比详情，重置关键帧与复核表单。
+ * markRead 为 true 时（点击演员 tab / 点击素材列表）标记该演员详情已读。
+ */
+function selectActor(record: ActorVerifyRecord, markRead = true) {
+  if (markRead) store.markVerifyRecordRead(record.id)
+  activeResultId.value = record.id
   activeKeyframeIndex.value = 0
   reviewForm.status = record.status === 'VERIFYING' ? 'PASSED' : record.status
   reviewForm.remark = ''
   reviewForm.updatedActors = [...(record.updatedActors ?? [])]
 }
 
-/** 切换批次后自动选中第一条 */
+/** 选中素材任务，优先展示 preferredActorName 匹配的演员，否则第一条仍绑定的演员 */
+function selectTask(
+  task: MaterialVerifyTask | null,
+  preferredActorName = '',
+  markRead = false,
+) {
+  currentTask.value = task
+  if (!task) {
+    activeResultId.value = ''
+    activeKeyframeIndex.value = 0
+    return
+  }
+  const preferred = preferredActorName
+    ? task.records.find((r) => r.actorName.includes(preferredActorName))
+    : undefined
+  const target =
+    preferred || task.records.find((r) => !r.unbound) || task.records[0] || null
+  if (target) selectActor(target, markRead)
+}
+
+/** 首次加载 / 批次变化时选中队列第一条 */
 watch(
-  () => store.verifyRecords.length,
+  () => store.verifyTasks.length,
   () => {
     if (!batchCode.value && store.verifyBatches.length) {
       batchCode.value = store.verifyBatches[0].code
@@ -581,14 +635,28 @@ watch(
   },
 )
 
-/** 切换筛选 tab / 搜索演员姓名后，若当前选中记录不在筛选结果中，自动选中第一条 */
-watch([activeTab, actorKeyword], () => {
-  if (currentRecord.value && queueRecords.value.some((r) => r.id === currentRecord.value?.id)) {
+watch(batchCode, () => {
+  if (currentTask.value && queueTasks.value.some((t) => t.id === currentTask.value?.id)) {
     return
   }
-  const first = queueRecords.value[0] ?? null
-  if (first) selectRecord(first)
-  else currentRecord.value = null
+  selectTask(queueTasks.value[0] ?? null)
+})
+
+/** 切换筛选 tab / 搜索素材名称或演员名称后，若当前选中任务不在筛选结果中，自动选中第一条 */
+watch([activeTab, actorKeyword], () => {
+  const current = currentTask.value
+  const kw = actorKeyword.value.trim()
+  if (current && queueTasks.value.some((t) => t.id === current.id)) {
+    // 同一素材下若搜索命中另一个演员，直接切到该演员详情（搜索联动不标记已读）
+    if (kw) {
+      const hit = current.records.find((r) => r.actorName.includes(kw))
+      if (hit && hit.id !== activeResultId.value) selectActor(hit, false)
+    }
+    return
+  }
+  const first = queueTasks.value[0] ?? null
+  if (first) selectTask(first, kw)
+  else selectTask(null)
 })
 
 // ────────────────────────────── 人工复核 ──────────────────────────────
@@ -601,9 +669,101 @@ const reviewForm = reactive({
   updatedActors: [] as string[],
 })
 
-function handleReview() {
+interface AutoVerifyInput {
+  actor: ActorProfile
+  reportRole?: string
+  materialId: string
+  materialName: string
+  materialThumb?: string
+  materialUrl?: string
+  duration?: number
+  batchCode?: string
+  batchName?: string
+  priority: ActorVerifyRecord['priority']
+  submitter: string
+  submitTime: string
+  /** 新增绑定演员时默认生成一致的自动比对结果 */
+  defaultPassed?: boolean
+  /** 对比结果记录中的提交动作（默认「自动比对」） */
+  compareAction?: string
+  /** 对比结果来源（MANUAL：人工复核新增绑定演员默认生成的人工比对结果） */
+  compareSource?: 'AUTO' | 'MANUAL'
+  /** 对比结果记录中的描述 */
+  compareDetail?: string
+  /** 对比结果记录中的操作人 */
+  compareOperator?: string
+}
+
+/** 调用人像比对任务并生成一条演员对比详情（自动比对结果） */
+async function createAutoVerifyRecord(input: AutoVerifyInput): Promise<ActorVerifyRecord> {
+  let matchResult: ActorVerifyRecord['match']
+  let conclusion: { status: ActorVerifyStatus; remark: string }
+  if (input.defaultPassed) {
+    // 人工复核新增绑定演员：未走自动核验，不生成关键帧数据，默认判定一致
+    matchResult = undefined
+    conclusion = {
+      status: 'PASSED',
+      remark: input.compareDetail || '人工复核更新绑定演员，判定与报备参考照一致',
+    }
+  } else {
+    const job = await submitFaceMatchJob({
+      actorId: input.actor.id,
+      actorName: input.actor.name,
+      materialId: input.materialId,
+      materialName: input.materialName,
+      materialThumb: input.materialThumb,
+      materialUrl: input.materialUrl,
+      duration: input.duration,
+      photoUrl: input.actor.avatar,
+      reportRole: input.reportRole,
+      batchCode: input.batchCode,
+      batchName: input.batchName,
+    })
+    matchResult = job.result
+    conclusion = concludeFaceMatch(matchResult)
+  }
+  return {
+    id: `verify_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    actorId: input.actor.id,
+    actorName: input.actor.name,
+    verifyType: '人像比对',
+    target: input.materialName,
+    status: conclusion.status,
+    priority: input.priority,
+    submitter: input.submitter,
+    submitTime: input.submitTime,
+    verifier: '',
+    verifyTime: '',
+    remark: conclusion.remark,
+    attachment: input.materialName,
+    trigger: 'FACE_MATCH',
+    conclusion: 'AUTO',
+    materialId: input.materialId,
+    materialName: input.materialName,
+    materialThumb: input.materialThumb,
+    materialUrl: input.materialUrl,
+    duration: input.duration,
+    photoUrl: input.actor.avatar,
+    reportRole: input.reportRole,
+    reportLocked: true,
+    batchCode: input.batchCode,
+    batchName: input.batchName,
+    autoStatus: conclusion.status,
+    autoRemark: conclusion.remark,
+    reopened: false,
+    compareSource: input.compareSource,
+    compareAction: input.compareAction,
+    compareDetail: input.compareDetail,
+    compareOperator: input.compareOperator,
+    read: false,
+    match: matchResult,
+  }
+}
+
+async function handleReview() {
   const record = currentRecord.value
-  if (!record) return
+  const task = currentTask.value
+  if (!record || !task || record.unbound) return
   if (!reviewForm.remark.trim()) {
     Message.warning('请填写结论依据')
     return
@@ -617,52 +777,84 @@ function handleReview() {
     'MANUAL',
     updatedActors,
   )
-  if (record.materialId && updatedActors.length) {
-    updateMaterialActors(record.materialId, updatedActors)
+  if (updatedActors.length) {
+    updateMaterialActors(task.materialId, updatedActors)
+    const newRecords: ActorVerifyRecord[] = []
+    for (const name of updatedActors) {
+      if (task.records.some((r) => !r.unbound && r.actorName === name)) continue
+      const profile = store.profiles.find((p) => p.name === name)
+      if (!profile) continue
+      newRecords.push(
+        await createAutoVerifyRecord({
+          actor: profile,
+          reportRole: record.reportRole,
+          materialId: task.materialId,
+          materialName: task.materialName,
+          materialThumb: task.materialThumb,
+          materialUrl: task.materialUrl,
+          duration: task.duration,
+          batchCode: task.batchCode,
+          batchName: task.batchName,
+          priority: task.priority,
+          submitter: '人工复核更新绑定',
+          submitTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+          defaultPassed: true,
+          compareSource: 'MANUAL',
+          compareAction: '人工比对',
+          compareDetail: '人工复核更新绑定演员，判定与报备参考照一致',
+          compareOperator: '王春雷',
+        }),
+      )
+    }
+    // 不再绑定的演员保留详情并标记已解除绑定；新绑定演员追加对比详情
+    store.syncTaskActors(task.id, updatedActors, newRecords)
   }
   reviewForm.remark = ''
   reviewForm.updatedActors = []
   Message.success('已提交人工结论')
-  goNextPending()
+  if (currentRecord.value?.unbound) {
+    const active = task.records.find((r) => !r.unbound)
+    if (active) selectActor(active, false)
+  }
 }
 
-/** 撤销人工结论 */
+/** 重新审核人工结论 */
 function handleRevoke() {
   const record = currentRecord.value
   if (!record) return
   Modal.confirm({
-    title: '撤销结论',
-    content: '撤销后该条将回到自动核验结果,确认撤销吗?',
+    title: '重新审核',
+    content: '确认重新审核吗?重新审核后可重新提交人工结论。',
     okText: '确定',
     cancelText: '取消',
     onOk: () => {
       store.revokeVerifyConclusion(record.id)
-      reviewForm.status = record.status === 'VERIFYING' ? 'PASSED' : record.status
+      reviewForm.status = 'PASSED'
       reviewForm.remark = ''
       reviewForm.updatedActors = []
-      Message.success('已撤销结论')
+      Message.success('已发起重新审核，请重新提交人工结论')
     },
   })
 }
 
-/** 撤销自动核验一致结论，进入人工复核修改自动结果 */
+/** 重新审核自动核验一致结论，进入人工复核修改自动结果 */
 function handleRevokeAutoPass() {
   const record = currentRecord.value
   if (!record) return
   Modal.confirm({
-    title: '撤销结论',
-    content: '撤销后可重新选择人工结论,确认撤销吗?',
+    title: '重新审核',
+    content: '确认重新审核吗?重新审核后可重新选择人工结论。',
     okText: '确定',
     cancelText: '取消',
     onOk: () => {
       const revokeLog: ActorVerifyLog = {
         id: `log_${Date.now()}_${(record.resultLogs?.length ?? 0) + 1}`,
         kind: 'REVOKE',
-        action: '撤销自动核验结论',
+        action: '重新审核',
         operator: '王春雷',
         time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
         status: record.status,
-        detail: '撤销自动核验「一致」结论，待重新提交人工复核',
+        detail: '重新审核自动核验「一致」结论，待重新提交人工复核',
       }
       store.updateVerifyRecord(record.id, {
         reopened: true,
@@ -672,134 +864,11 @@ function handleRevokeAutoPass() {
       reviewForm.status = 'PASSED'
       reviewForm.remark = ''
       reviewForm.updatedActors = []
-      Message.success('已撤销结论,请重新提交人工结论')
+      Message.success('已发起重新审核，请重新提交人工结论')
     },
   })
 }
 
-/** 需要人工复核的记录:自动核验为不一致/疑似不符,或自动一致结论被撤销后待重新提交 */
-function needsManualReview(r: ActorVerifyRecord): boolean {
-  return Boolean(
-    r.reopened ||
-      (r.conclusion === 'AUTO' && ['INCONSISTENT', 'REJECTED'].includes(r.status)),
-  )
-}
-
-/** 跳到下一条待处理(切回「全部」,保证选中的记录在左侧可见) */
-function goNextPending() {
-  activeTab.value = 'ALL'
-  const pending = batchRecords.value.filter(needsManualReview)
-  if (!pending.length) {
-    Message.info('当前批次没有待处理记录')
-    return
-  }
-  const index = pending.findIndex((r) => r.id === currentRecord.value?.id)
-  const next = pending[(index + 1) % pending.length]
-  selectRecord(next)
-}
-
-// ────────────────────────────── 模拟素材推送 ──────────────────────────────
-
-const pushVisible = ref(false)
-const pushChecked = ref<string[]>([])
-
-/** 候选素材:已通过审核 + 已绑定演员 */
-const pushCandidates = computed(() => {
-  const materials = pickVerifiableMaterials()
-  return materials.map((m) => {
-    const actorName = m.actor[0] ?? ''
-    const profile = store.profiles.find((p) => p.name === actorName)
-    return {
-      materialId: `mat_${m.id}`,
-      materialName: m.name,
-      materialThumb: m.thumbnail,
-      materialUrl: m.videoUrl,
-      actorName,
-      reportRole: m.reportRole,
-      duration: materialDurationSeconds(m.duration),
-      matched: !!profile,
-      actorId: profile?.id ?? '',
-      photoUrl: profile?.avatar ?? '',
-    }
-  })
-})
-
-function openPushModal() {
-  pushChecked.value = []
-  pushVisible.value = true
-}
-
-/** 批量生成核验任务 */
-async function handlePushConfirm() {
-  const picked = pushCandidates.value.filter(
-    (c) => pushChecked.value.includes(c.materialId) && c.matched,
-  )
-  if (!picked.length) {
-    Message.warning('请选择要推送的素材')
-    return false
-  }
-
-  let created = 0
-  for (const item of picked) {
-    const job = await submitFaceMatchJob({
-      actorId: item.actorId,
-      actorName: item.actorName,
-      materialId: item.materialId,
-      materialName: item.materialName,
-      materialThumb: item.materialThumb,
-      materialUrl: item.materialUrl,
-      duration: item.duration,
-      photoUrl: item.photoUrl,
-      reportRole: item.reportRole,
-      batchCode: batchCode.value,
-      batchName: store.verifyBatches.find((b) => b.code === batchCode.value)?.name,
-    })
-
-    const conclusion = concludeFaceMatch(job.result)
-    const exist = store.verifyRecords.find(
-      (r) => r.materialId === item.materialId && r.actorId === item.actorId,
-    )
-    if (exist) continue
-
-    store.addVerifyRecord({
-      id: `verify_${Date.now()}_${item.materialId}`,
-      actorId: item.actorId,
-      actorName: item.actorName,
-      verifyType: '人像比对',
-      target: item.materialName,
-      status: conclusion.status,
-      priority: 'HIGH',
-      submitter: '素材审核通过',
-      submitTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      verifier: '',
-      verifyTime: '',
-      remark: conclusion.remark,
-      attachment: item.materialName,
-      trigger: 'FACE_MATCH',
-      conclusion: 'AUTO',
-      autoStatus: conclusion.status,
-      autoRemark: conclusion.remark,
-      reopened: false,
-      materialId: item.materialId,
-      materialName: item.materialName,
-      materialThumb: item.materialThumb,
-      materialUrl: item.materialUrl,
-      duration: item.duration,
-      photoUrl: item.photoUrl,
-      reportRole: item.reportRole,
-      reportLocked: true,
-      batchCode: batchCode.value,
-      batchName: store.verifyBatches.find((b) => b.code === batchCode.value)?.name,
-      match: job.result,
-    })
-    created += 1
-  }
-
-  if (created) Message.success(`已生成 ${created} 条核验任务`)
-  else Message.info('所选素材均已生成过核验任务')
-  pushVisible.value = false
-  return true
-}
 
 // ────────────────────────────── 其它 ──────────────────────────────
 
@@ -841,7 +910,8 @@ function createTimeText(text: string): string {
 onMounted(() => {
   store.init()
   if (store.verifyBatches.length) batchCode.value = store.verifyBatches[0].code
-  currentRecord.value = queueRecords.value[0] ?? null
+  const first = queueTasks.value[0] ?? null
+  if (first) selectTask(first)
 })
 </script>
 
@@ -984,7 +1054,6 @@ onMounted(() => {
     }
   }
 
-  
   .qi-body {
     flex: 1;
     min-width: 0;
@@ -1000,7 +1069,7 @@ onMounted(() => {
   }
 
   .qi-created {
-    margin-top: 3px;
+    margin-top: 4px;
     font-size: 11px;
     color: var(--color-text-4);
     font-family: Monaco, Consolas, monospace;
@@ -1040,50 +1109,123 @@ onMounted(() => {
   .dh-title-row {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
     gap: 16px;
+  }
+
+  .dh-title-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .dh-material-name {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .dh-actions {
     display: flex;
     align-items: center;
     gap: 12px;
+    flex-shrink: 0;
   }
 
-  .dh-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--color-text-2);
-  }
-
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--color-text-4);
-
-    &.is-PASSED { background: #00b42a; }
-    &.is-REJECTED { background: #f53f3f; }
-    &.is-INCONSISTENT { background: #ff5722; }
-    &.is-VERIFYING { background: #165dff; }
-  }
-
-  .dh-meta {
-    margin-top: 10px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-
-  .dh-meta-item {
+  
+  .dh-submit-time {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
     font-size: 13px;
     color: var(--color-text-3);
+    white-space: nowrap;
   }
+
+  // 演员标签切换栏：每个绑定演员一个标签，带状态色；已解除绑定保留历史标签
+  .actor-tabs {
+    margin-top: 12px;
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .actor-tab {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border: 1px solid var(--color-neutral-3);
+    border-radius: 6px;
+    background: #ffffff;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s;
+
+    &:hover {
+      border-color: var(--color-primary-3);
+    }
+
+    &.active {
+      border-color: var(--color-primary-6);
+      background: var(--color-primary-1);
+      box-shadow: 0 0 0 1px var(--color-primary-2) inset;
+    }
+
+    &.unbound {
+      border-style: dashed;
+      background: var(--color-neutral-1);
+    }
+
+    &.unbound.active {
+      border-color: var(--color-neutral-5);
+      background: var(--color-neutral-2);
+      box-shadow: none;
+    }
+  }
+
+  .at-avatar {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: var(--color-neutral-2);
+  }
+
+  .at-main {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    line-height: 1.25;
+  }
+
+  .at-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-text-1);
+    white-space: nowrap;
+  }
+
+  .at-status {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--color-text-3);
+    white-space: nowrap;
+  }
+
+  .actor-tab.is-PASSED .at-status { color: #009a29; }
+  .actor-tab.is-INCONSISTENT .at-status { color: #ff5722; }
+  .actor-tab.is-REJECTED .at-status { color: #f53f3f; }
+  .actor-tab.is-VERIFYING .at-status { color: #165dff; }
+  .actor-tab.unbound .at-name,
+  .actor-tab.unbound .at-status { color: var(--color-text-4); }
 
   // 双栏比对:两栏等宽,保证两个矩形一样大、照片等比呈现
   .compare {
@@ -1130,11 +1272,6 @@ onMounted(() => {
     background: var(--color-fill-2);
     font-size: 12px;
     color: var(--color-text-3);
-
-    &.is-demo {
-      background: #fff7e8;
-      color: #ff7d00;
-    }
   }
 
   .cmp-frame {
@@ -1188,7 +1325,32 @@ onMounted(() => {
   }
 
   .cmp-frame-shot {
-    background: #1d2129;
+    background: var(--color-fill-2);
+  }
+
+  .cmp-frame-shot.is-video {
+    background: #000;
+
+    .compare-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+      background: #000;
+    }
+
+    .compare-original-img {
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+    }
   }
 
   .cmp-empty {
@@ -1234,6 +1396,10 @@ onMounted(() => {
     gap: 10px;
     font-size: 12px;
     color: var(--color-text-3);
+    flex-shrink: 0;
+    min-height: 18px;
+    line-height: 18px;
+    white-space: nowrap;
   }
 
   .cmp-ok {
@@ -1490,6 +1656,51 @@ onMounted(() => {
     font-size: 15px;
     font-weight: 600;
     color: var(--color-text-1);
+    min-width: 0;
+  }
+
+  .rp-actor {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--color-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .rp-unbound {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 24px 14px;
+    border: 1px dashed var(--color-neutral-4);
+    border-radius: 8px;
+    background: var(--color-neutral-1);
+    text-align: center;
+    color: var(--color-text-3);
+
+    .arco-icon {
+      font-size: 26px;
+      color: var(--color-text-4);
+    }
+  }
+
+  .rp-unbound-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--color-text-2);
+  }
+
+  .rp-unbound-desc {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--color-text-3);
+  }
+
+  .rp-unbound-time {
+    font-size: 12px;
+    color: var(--color-text-4);
   }
 
   .rp-card {
@@ -1601,75 +1812,6 @@ onMounted(() => {
   width: 100%;
   max-height: 60vh;
   background: #000;
-}
-
-// 模拟推送
-.push-panel {
-  .push-tip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    margin-bottom: 12px;
-    border-radius: 6px;
-    background: var(--color-primary-1);
-    font-size: 12px;
-    color: var(--color-primary-7);
-  }
-
-  .push-list {
-    max-height: 420px;
-    overflow-y: auto;
-  }
-
-  .push-items {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .push-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--color-neutral-3);
-    border-radius: 6px;
-    cursor: pointer;
-
-    &.disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
-  }
-
-  .push-thumb {
-    width: 56px;
-    height: 42px;
-    border-radius: 4px;
-    object-fit: cover;
-    background: var(--color-fill-2);
-    flex-shrink: 0;
-  }
-
-  .push-meta {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .push-name {
-    font-size: 13px;
-    color: var(--color-text-1);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .push-sub {
-    margin-top: 2px;
-    font-size: 12px;
-    color: var(--color-text-4);
-  }
 }
 
 @media (max-width: 1280px) {

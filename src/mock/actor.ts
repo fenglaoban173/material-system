@@ -4,16 +4,16 @@
 import dayjs from 'dayjs'
 import { FACE_MATCH_ENGINE } from './face-match'
 import {
-  ACTOR_VERIFY_TARGET_MAP,
-  ACTOR_VERIFY_TYPE_LIST,
+  aggregateMaterialVerifyStatus,
   type ActorAttachment,
   type ActorProfile,
-  type ActorVerifyPriority,
   type ActorVerifyRecord,
   type ActorVerifyStatus,
   type FaceKeyFrame,
   type FaceMatchResult,
+  type MaterialVerifyTask,
 } from '@/types/actor'
+import { materialDurationSeconds, pickVerifiableMaterials } from './material-lib'
 
 /** 固定种子伪随机数(mulberry32) */
 function mulberry32(seed: number) {
@@ -26,10 +26,9 @@ function mulberry32(seed: number) {
   }
 }
 
-/** 演员基础信息(姓名 / 性别 / 艺名 / 公开人像) */
+/** 演员基础信息(姓名 / 性别 / 公开人像) */
 interface ActorSeed {
   name: string
-  stageName: string
   gender: '男' | '女'
   /** Unsplash 公开人像照片 ID(演示用;正式环境应换成自有 CDN / 对象存储) */
   photo: string
@@ -44,33 +43,30 @@ function portraitUrl(photo: string): string {
 }
 
 const ACTOR_SEEDS: ActorSeed[] = [
-  { name: '陈昊然', stageName: '昊然', gender: '男', photo: '1542909168-82c3e7fdca5c' },
-  { name: '李牧之', stageName: '牧之', gender: '男', photo: '1600180758890-6b94519a8ba6' },
-  { name: '周砚青', stageName: '砚青', gender: '男', photo: '1519085360753-af0119f7cbe7' },
-  { name: '王亦辰', stageName: '亦辰', gender: '男', photo: '1500648767791-00dcc994a43e' },
-  { name: '张牧野', stageName: '牧野', gender: '男', photo: '1595152772835-219674b2a8a6' },
-  { name: '顾北辰', stageName: '北辰', gender: '男', photo: '1607346256330-dee7af15f7c5' },
-  { name: '赵屿', stageName: '屿', gender: '男', photo: '1552374196-c4e7ffc6e126' },
-  { name: '郑霖', stageName: '霖', gender: '男', photo: '1507003211169-0a1dd7228f2d' },
-  { name: '孙博衍', stageName: '博衍', gender: '男', photo: '1618077360395-f3068be8e001' },
-  { name: '秦朗', stageName: '朗', gender: '男', photo: '1492562080023-ab3db95bfbce' },
-  { name: '何斯年', stageName: '斯年', gender: '男', photo: '1568602471122-7832951cc4c5' },
-  { name: '林渡', stageName: '渡', gender: '男', photo: '1610216705422-caa3fcb6d158' },
-  { name: '苏晚棠', stageName: '晚棠', gender: '女', photo: '1488426862026-3ee34a7d66df' },
-  { name: '林知微', stageName: '知微', gender: '女', photo: '1512316609839-ce289d3eba0a' },
-  { name: '沈青禾', stageName: '青禾', gender: '女', photo: '1601412436009-d964bd02edbc' },
-  { name: '徐念安', stageName: '念安', gender: '女', photo: '1592621385612-4d7129426394' },
-  { name: '江疏影', stageName: '疏影', gender: '女', photo: '1438761681033-6461ffad8d80' },
-  { name: '温以宁', stageName: '以宁', gender: '女', photo: '1524504388940-b1c1722653e1' },
-  { name: '柳依然', stageName: '依然', gender: '女', photo: '1494790108377-be9c29b29330' },
-  { name: '顾南栀', stageName: '南栀', gender: '女', photo: '1573497019940-1c28c88b4f3e' },
-  { name: '许清欢', stageName: '清欢', gender: '女', photo: '1546961329-78bef0414d7c' },
-  { name: '陆听澜', stageName: '听澜', gender: '女', photo: '1544005313-94ddf0286df2' },
-  { name: '宋语汐', stageName: '语汐', gender: '女', photo: '1531123897727-8f129e1688ce' },
+  { name: '陈昊然', gender: '男', photo: '1542909168-82c3e7fdca5c' },
+  { name: '李牧之', gender: '男', photo: '1600180758890-6b94519a8ba6' },
+  { name: '周砚青', gender: '男', photo: '1519085360753-af0119f7cbe7' },
+  { name: '王亦辰', gender: '男', photo: '1500648767791-00dcc994a43e' },
+  { name: '张牧野', gender: '男', photo: '1595152772835-219674b2a8a6' },
+  { name: '顾北辰', gender: '男', photo: '1607346256330-dee7af15f7c5' },
+  { name: '赵屿', gender: '男', photo: '1552374196-c4e7ffc6e126' },
+  { name: '郑霖', gender: '男', photo: '1507003211169-0a1dd7228f2d' },
+  { name: '孙博衍', gender: '男', photo: '1618077360395-f3068be8e001' },
+  { name: '秦朗', gender: '男', photo: '1492562080023-ab3db95bfbce' },
+  { name: '何斯年', gender: '男', photo: '1568602471122-7832951cc4c5' },
+  { name: '林渡', gender: '男', photo: '1610216705422-caa3fcb6d158' },
+  { name: '苏晚棠', gender: '女', photo: '1488426862026-3ee34a7d66df' },
+  { name: '林知微', gender: '女', photo: '1512316609839-ce289d3eba0a' },
+  { name: '沈青禾', gender: '女', photo: '1601412436009-d964bd02edbc' },
+  { name: '徐念安', gender: '女', photo: '1592621385612-4d7129426394' },
+  { name: '江疏影', gender: '女', photo: '1438761681033-6461ffad8d80' },
+  { name: '温以宁', gender: '女', photo: '1524504388940-b1c1722653e1' },
+  { name: '柳依然', gender: '女', photo: '1494790108377-be9c29b29330' },
+  { name: '顾南栀', gender: '女', photo: '1573497019940-1c28c88b4f3e' },
+  { name: '许清欢', gender: '女', photo: '1546961329-78bef0414d7c' },
+  { name: '陆听澜', gender: '女', photo: '1544005313-94ddf0286df2' },
+  { name: '宋语汐', gender: '女', photo: '1531123897727-8f129e1688ce' },
 ]
-
-/** 提交人(演员经纪 / 商务) */
-const SUBMITTERS = ['王春雷', '李经理', '张经理', '陈经理', '赵总监', '何总监', '梁总']
 
 
 /** 核验批次编号 */
@@ -137,12 +133,11 @@ export function generateMockActorProfiles(count = ACTOR_SEEDS.length): ActorProf
     return {
       id: `actor_${String(index + 1).padStart(4, '0')}`,
       name: seed.name,
-      stageName: seed.stageName,
       gender: seed.gender,
       birthDate: `${birthYear}-${String(birthMonth).padStart(2, '0')}-${String(birthDay).padStart(2, '0')}`,
       idCard: `11010119${birthYear}${String(birthMonth).padStart(2, '0')}${String(birthDay).padStart(2, '0')}${idTail}`,
       phone: `13${Math.floor(random() * 9) + 1}${String(Math.floor(random() * 900000000)).padStart(9, '0')}`,
-      email: `${seed.stageName}@yg-times.cn`,
+      email: `${seed.name}@yg-times.cn`,
       signDate: signDate.format('YYYY-MM-DD'),
       endDate: endDate.format('YYYY-MM-DD'),
       avatar: portraitUrl(seed.photo),
@@ -167,6 +162,7 @@ function buildDemoMatch(
   status: ActorVerifyStatus,
   index: number,
   finishedAt: string,
+  duration = DEMO_MATCH_DURATION,
 ): FaceMatchResult | undefined {
   if (status === 'VERIFYING') return undefined
 
@@ -180,7 +176,7 @@ function buildDemoMatch(
   const keyframes: FaceKeyFrame[] = scores.map((score, i) => {
     const matched = score >= 0.82
     return {
-      at: (DEMO_MATCH_DURATION / 4) * (i + 1),
+      at: (duration / 4) * (i + 1),
       score,
       faceDetected: true,
       box: {
@@ -204,73 +200,108 @@ function buildDemoMatch(
   }
 }
 
-/** 生成核验记录 */
-export function generateMockActorVerifyRecords(
+/** 演示素材任务的各演员状态编排：多演员素材包含混合状态，覆盖全部筛选标签 */
+const MATERIAL_TASK_STATUS_PLAN: ActorVerifyStatus[][] = [
+  ['PASSED', 'INCONSISTENT'],
+  ['PASSED', 'PASSED'],
+  ['PASSED', 'REJECTED', 'VERIFYING'],
+  ['REJECTED'],
+  ['PASSED'],
+  ['VERIFYING', 'PASSED'],
+  ['INCONSISTENT'],
+  ['PASSED'],
+  ['REJECTED'],
+  ['INCONSISTENT'],
+  ['PASSED'],
+  ['VERIFYING'],
+]
+
+/**
+ * 生成素材维度的核验任务演示数据。
+ * 一个素材一条任务，任务下按素材绑定的演员逐个生成对比详情。
+ */
+export function generateMockActorVerifyTasks(
   profiles: ActorProfile[],
-  count = 34,
-): ActorVerifyRecord[] {
+  count = 12,
+): MaterialVerifyTask[] {
+  const profileMap = new Map(profiles.map((p) => [p.name, p]))
+  const materials = pickVerifiableMaterials()
+    .filter((m) => m.actor.some((name) => profileMap.has(name)))
+    .slice(0, count)
   const random = mulberry32(20261225)
-  const records: ActorVerifyRecord[] = []
+  let actorIndex = 0
 
-  for (let i = 0; i < count; i++) {
-    const actor = profiles[Math.floor(random() * profiles.length)]
-    const verifyType = ACTOR_VERIFY_TYPE_LIST[Math.floor(random() * ACTOR_VERIFY_TYPE_LIST.length)]
-
-    const mod = i % 10
-    const status: ActorVerifyStatus =
-      mod === 1 || mod === 6
-        ? 'VERIFYING'
-        : mod === 3 || mod === 8
-          ? 'INCONSISTENT'
-          : mod === 4 || mod === 9
-            ? 'REJECTED'
-            : 'PASSED'
-
-    const priority: ActorVerifyPriority = i % 7 === 3 ? 'HIGH' : 'NORMAL'
+  return materials.map((material, taskIndex) => {
+    const duration = materialDurationSeconds(material.duration) || DEMO_MATCH_DURATION
     const submitTime = dayjs()
       .subtract(Math.floor(random() * 30), 'day')
       .subtract(Math.floor(random() * 24), 'hour')
       .format('YYYY-MM-DD HH:mm:ss')
+    const statuses = MATERIAL_TASK_STATUS_PLAN[taskIndex % MATERIAL_TASK_STATUS_PLAN.length]
+    const records: ActorVerifyRecord[] = []
 
-    const remark =
-      status === 'PASSED'
-        ? '关键帧画面清晰,与报备参考照一致'
-        : status === 'INCONSISTENT'
-          ? '关键帧画面与报备参考照不一致,需人工复核'
-          : status === 'REJECTED'
-            ? '关键帧画面与报备参考照疑似不符,需人工复核'
-            : '核验任务处理中'
+    material.actor.forEach((actorName, actorOrder) => {
+      const actor = profileMap.get(actorName)
+      if (!actor) return
+      const status = statuses[actorOrder] ?? 'PASSED'
+      const remark =
+        status === 'PASSED'
+          ? '关键帧画面清晰,与报备参考照一致'
+          : status === 'INCONSISTENT'
+            ? '关键帧画面与报备参考照不一致,需人工复核'
+            : status === 'REJECTED'
+              ? '关键帧画面与报备参考照疑似不符,需人工复核'
+              : '核验任务处理中'
+      const idx = actorIndex++
 
-    records.push({
-      id: `verify_${String(i + 1).padStart(4, '0')}`,
-      actorId: actor.id,
-      actorName: actor.name,
-      verifyType,
-      target: ACTOR_VERIFY_TARGET_MAP[verifyType][0],
-      status,
-      priority,
-      submitter: SUBMITTERS[Math.floor(random() * SUBMITTERS.length)],
-      submitTime,
-      verifier: '',
-      verifyTime: '',
-      remark,
-      attachment: `${actor.name}-${verifyType}.pdf`,
-      // 老的证件类核验记录:手动发起、无素材关联
-      trigger: 'DOCUMENT',
-      // 自动核验结果,初始均未经过人工复核
-      conclusion: 'AUTO',
-      autoStatus: status,
-      autoRemark: remark,
-      reopened: false,
-      photoUrl: actor.avatar,
-      reportRole: '素材出镜',
-      reportLocked: true,
-      batchCode: BATCH_CODES[i % BATCH_CODES.length],
-      batchName: BATCH_NAMES[i % BATCH_CODES.length],
-      duration: status === 'VERIFYING' ? undefined : DEMO_MATCH_DURATION,
-      match: buildDemoMatch(status, i, submitTime),
+      records.push({
+        id: `verify_${String(taskIndex + 1).padStart(2, '0')}_${String(actorOrder + 1).padStart(2, '0')}`,
+        actorId: actor.id,
+        actorName: actor.name,
+        verifyType: '人像比对',
+        target: material.name,
+        status,
+        priority: taskIndex % 5 === 2 ? 'HIGH' : 'NORMAL',
+        submitter: '素材审核通过',
+        submitTime,
+        verifier: '',
+        verifyTime: '',
+        remark,
+        attachment: material.name,
+        trigger: 'FACE_MATCH',
+        conclusion: 'AUTO',
+        materialId: `mat_${material.id}`,
+        materialName: material.name,
+        materialThumb: material.thumbnail,
+        materialUrl: material.videoUrl,
+        duration,
+        photoUrl: actor.avatar,
+        reportRole: material.reportRole,
+        reportLocked: true,
+        batchCode: BATCH_CODES[taskIndex % BATCH_CODES.length],
+        batchName: BATCH_NAMES[taskIndex % BATCH_CODES.length],
+        autoStatus: status,
+        autoRemark: remark,
+        reopened: false,
+        read: false,
+        match: buildDemoMatch(status, idx, submitTime, duration),
+      })
     })
-  }
 
-  return records
+    return {
+      id: `task_${String(taskIndex + 1).padStart(4, '0')}`,
+      materialId: `mat_${material.id}`,
+      materialName: material.name,
+      materialThumb: material.thumbnail,
+      materialUrl: material.videoUrl,
+      duration,
+      batchCode: BATCH_CODES[taskIndex % BATCH_CODES.length],
+      batchName: BATCH_NAMES[taskIndex % BATCH_CODES.length],
+      submitter: '素材审核通过',
+      submitTime,
+      priority: taskIndex % 5 === 2 ? 'HIGH' : 'NORMAL',
+      status: aggregateMaterialVerifyStatus(records),
+      records,
+    }
+  })
 }
