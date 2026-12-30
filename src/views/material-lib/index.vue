@@ -344,6 +344,15 @@
       </div>
     </a-modal>
 
+    <!-- 批量更新业务人员弹窗 -->
+    <BatchPeopleModal
+      v-model:visible="showBatchPeopleDialog"
+      :target-count="batchPeopleTargetIds.length"
+      :person-options="businessPersonOptions"
+      :actor-options="actorOptions"
+      @confirm="handleConfirmBatchPeople"
+    />
+
     <!-- 素材前测弹窗 -->
     <a-modal v-model:visible="showPreTestDialog" title="素材前测" :width="900" :body-style="{ padding: 0 }">
       <template #footer>
@@ -734,7 +743,7 @@
                               placeholder="可多选"
                               class="fld-edit-input"
                             >
-                              <a-option v-for="n in personOptions" :key="n" :value="n">{{ n }}</a-option>
+                              <a-option v-for="n in actorOptions" :key="n" :value="n">{{ n }}</a-option>
                             </a-select>
                             <!-- 单选字段：选完自动结束编辑 -->
                             <a-select
@@ -747,7 +756,7 @@
                               class="fld-edit-input"
                               @change="stopFieldEdit"
                             >
-                              <a-option v-for="n in personOptions" :key="n" :value="n">{{ n }}</a-option>
+                              <a-option v-for="n in businessPersonOptions" :key="n" :value="n">{{ n }}</a-option>
                             </a-select>
                             <IconClose class="fld-act cancel" @click="stopFieldEdit" />
                           </template>
@@ -1011,71 +1020,96 @@
       <div class="content-body">
         <!-- 查询条件区域 -->
         <div class="filter-card">
-          <!-- 第一行 -->
-          <div class="filter-row">
-            <span class="filter-label">素材名称/ID</span>
-            <a-input-search
-              v-model="searchKeyword"
-              placeholder="请输入"
-              style="width: 180px;"
-              @search="handleSearch"
-            />
-            <span class="filter-label">媒体平台</span>
-            <a-select
-              v-model="filterMedia"
-              placeholder="全部媒体"
-              style="width: 140px;"
-            >
-              <a-option value="">全部媒体</a-option>
-              <a-option value="toutiao">今日头条</a-option>
-              <a-option value="douyin">抖音</a-option>
-              <a-option value="xigua">西瓜视频</a-option>
-            </a-select>
-            <span class="filter-label">素材源</span>
-            <a-select
-              v-model="filterSource"
-              placeholder="全部"
-              style="width: 140px;"
-            >
-              <a-option value="">全部</a-option>
-              <a-option value="SELF">与我相关</a-option>
-            </a-select>
-            <span class="filter-label">员工姓名</span>
-            <a-select
-              v-model="filterEmployee"
-              placeholder="全部员工"
-              allow-search
-              :filter-option="filterEmployeeOption"
-              style="width: 160px;"
-            >
-              <a-option value="">全部员工</a-option>
-              <a-option v-for="name in employeeOptions" :key="name" :value="name">
-                {{ name }}
-              </a-option>
-            </a-select>
-            <span class="filter-label">消耗</span>
-            <a-input-group class="cost-input-group">
-              <a-select v-model="costOp" style="width: 96px">
-                <a-option value="gte">&gt;=</a-option>
-                <a-option value="eq">=</a-option>
-                <a-option value="lte">&lt;=</a-option>
-                <a-option value="range">区间</a-option>
-              </a-select>
-              <template v-if="costOp === 'range'">
-                <a-input-number v-model="costMin" placeholder="最小值" :min="0" :hide-button="true" style="width: 110px" />
-                <span class="cost-tilde">~</span>
-                <a-input-number v-model="costMax" placeholder="最大值" :min="0" :hide-button="true" style="width: 110px" />
-              </template>
-              <a-input-number
-                v-else
-                v-model="costValue"
-                placeholder="请输入消耗"
-                :min="0"
-                :precision="2"
-                :hide-button="true"
-                style="width: 180px"
+          <!-- 紧凑查询区：单个默认输入，批量在下拉浮层编辑 -->
+          <div class="filter-row query-primary-row">
+            <div class="query-field">
+              <label class="filter-label" for="material-keyword-search">素材名称/ID</label>
+              <ModeSearchInput
+                :key="'material-' + searchResetKey"
+                v-model="searchKeyword"
+                input-id="material-keyword-search"
+                label="素材名称/ID"
+                placeholder="请输入"
+                batch-placeholder="请输入素材名称或ID，每行一个"
+                @search="handleSearch"
               />
-            </a-input-group>
+            </div>
+            <div class="query-field">
+              <label class="filter-label" for="customer-subject-search">客户主体名称</label>
+              <ModeSearchInput
+                :key="'customer-' + searchResetKey"
+                v-model="searchCustomerSubject"
+                input-id="customer-subject-search"
+                label="客户主体名称"
+                placeholder="请输入"
+                batch-placeholder="请输入客户主体名称，每行一个"
+                @search="handleSearch"
+              />
+            </div>
+            <div class="query-field">
+              <span class="filter-label">媒体平台</span>
+              <a-select
+                v-model="filterMedia"
+                placeholder="全部媒体"
+                style="width: 140px;"
+              >
+                <a-option value="">全部媒体</a-option>
+                <a-option value="toutiao">今日头条</a-option>
+                <a-option value="douyin">抖音</a-option>
+                <a-option value="xigua">西瓜视频</a-option>
+              </a-select>
+            </div>
+            <div class="query-field">
+              <span class="filter-label">素材源</span>
+              <a-select
+                v-model="filterSource"
+                placeholder="全部"
+                style="width: 140px;"
+              >
+                <a-option value="">全部</a-option>
+                <a-option value="SELF">与我相关</a-option>
+              </a-select>
+            </div>
+            <div class="query-field">
+              <span class="filter-label">员工姓名</span>
+              <a-select
+                v-model="filterEmployee"
+                placeholder="全部员工"
+                allow-search
+                :filter-option="filterEmployeeOption"
+                style="width: 160px;"
+              >
+                <a-option value="">全部员工</a-option>
+                <a-option v-for="name in employeeOptions" :key="name" :value="name">
+                  {{ name }}
+                </a-option>
+              </a-select>
+            </div>
+            <div class="query-field">
+              <span class="filter-label">消耗</span>
+              <a-input-group class="cost-input-group">
+                <a-select v-model="costOp" style="width: 96px">
+                  <a-option value="gte">&gt;=</a-option>
+                  <a-option value="eq">=</a-option>
+                  <a-option value="lte">&lt;=</a-option>
+                  <a-option value="range">区间</a-option>
+                </a-select>
+                <template v-if="costOp === 'range'">
+                  <a-input-number v-model="costMin" placeholder="最小值" :min="0" :hide-button="true" style="width: 110px" />
+                  <span class="cost-tilde">~</span>
+                  <a-input-number v-model="costMax" placeholder="最大值" :min="0" :hide-button="true" style="width: 110px" />
+                </template>
+                <a-input-number
+                  v-else
+                  v-model="costValue"
+                  placeholder="请输入消耗"
+                  :min="0"
+                  :precision="2"
+                  :hide-button="true"
+                  style="width: 180px"
+                />
+              </a-input-group>
+            </div>
           </div>
           <!-- 第二行 -->
           <div class="filter-row">
@@ -1107,11 +1141,11 @@
           <!-- 第四行 -->
           <div class="filter-row">
             <span class="filter-label">创建时间：</span>
-            <a-range-picker style="width: 240px;" />
+            <a-range-picker v-model="filterCreateRange" style="width: 240px;" />
             <span class="filter-label" style="margin-left: 16px;">消耗时间：</span>
-            <a-range-picker style="width: 240px;" />
-            <a-button type="primary" style="margin-left: 16px;">查询</a-button>
-            <a-button>重置</a-button>
+            <a-range-picker v-model="filterCostRange" style="width: 240px;" />
+            <a-button type="primary" style="margin-left: 16px;" @click="handleSearch">查询</a-button>
+            <a-button @click="resetSearch">重置</a-button>
           </div>
         </div>
 
@@ -1134,17 +1168,18 @@
                 <template #content>
                   <a-doption @click="handlePushToAccount">推送到账户</a-doption>
                   <a-doption @click="handleMoveMaterial">素材移动</a-doption>
+                  <a-doption @click="handleBatchUpdatePeople">批量更新业务人员</a-doption>
                   <a-doption @click="handleDeleteMaterial">删除</a-doption>
                 </template>
               </a-dropdown>
+              <a-button type="outline" :disabled="!currentPageItems.length" @click="handleSelectCurrentPage">全选本页</a-button>
+              <a-button type="outline" :disabled="!filteredList.length" @click="handleSelectAll">全选所有</a-button>
               <span v-if="selectedMaterials.length" class="selected-info">
                 已选 {{ selectedMaterials.length }} 条
                 <a-button type="text" size="small" @click="handleClearSelection">清除已选</a-button>
               </span>
             </div>
             <div class="section-actions">
-              <a-button type="text" @click="handleSelectCurrentPage">全选本页</a-button>
-              <a-button type="text" @click="handleSelectAll">全选</a-button>
               <a-button type="text" @click="handleExport">导出</a-button>
               <a-dropdown
                 trigger="hover"
@@ -1215,7 +1250,7 @@
 
           <!-- 大图模式 -->
           <div v-if="viewMode === 'grid'" class="material-grid-wrapper">
-            <div class="material-grid">
+            <div v-if="filteredList.length" class="material-grid">
               <div
                 v-for="item in currentPageItems"
                 :key="item.id"
@@ -1255,6 +1290,7 @@
                 </div>
               </div>
             </div>
+            <a-empty v-else description="暂无符合查询条件的素材" />
             <div class="pagination-wrapper">
               <a-pagination
                 :total="filteredList.length"
@@ -1367,11 +1403,21 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import { materialTypeOptions, formatMaterialTypePath } from '@/mock/material'
 import { materialListSeed } from '@/mock/material-lib'
+import { parseBatchSearch, matchesMaterialSearch } from '@/utils/material-search'
+import ModeSearchInput from '@/components/ModeSearchInput.vue'
+import BatchPeopleModal from '@/components/BatchPeopleModal.vue'
+import { mockActorNames } from '@/mock/actor'
+import { useActorStore } from '@/stores/actor'
+import { applyPeoplePatch, selectMaterialPage, retainMatchedSelection, type MaterialPeoplePatch } from '@/utils/material-bulk'
 
 const selectedFolder = ref('all')
 const selectedSubFolder = ref('')
 const expandedFolders = ref<string[]>(['all'])
 const searchKeyword = ref('')
+const searchCustomerSubject = ref('')
+const searchResetKey = ref(0)
+const filterCreateRange = ref<string[]>([])
+const filterCostRange = ref<string[]>([])
 const filterMedia = ref('')
 const filterAudit = ref('')
 const filterSource = ref('')
@@ -1394,6 +1440,8 @@ const filterUsage = ref('')
 const filterEvaluation = ref('')
 const viewMode = ref<'grid' | 'list'>('grid')
 const selectedMaterials = ref<number[]>([])
+const showBatchPeopleDialog = ref(false)
+const batchPeopleTargetIds = ref<number[]>([])
 const currentPage = ref(1)
 const pageSize = ref(12)
 const showAddFolderDialog = ref(false)
@@ -1577,6 +1625,7 @@ const materialList = ref(materialListSeed)
 const metricColumns = [
   // 素材属性
   { key: 'name', title: '素材名称', dataIndex: undefined, field: 'name', width: 180, ellipsis: true, group: '素材属性', format: 'raw' },
+  { key: 'operator', title: '运营', dataIndex: undefined, field: 'operator', width: 100, group: '素材属性', format: 'raw' },
   { key: 'editor', title: '剪辑', dataIndex: undefined, field: 'editor', width: 100, group: '素材属性', format: 'raw' },
   { key: 'photographer', title: '摄影师', dataIndex: undefined, field: 'photographer', width: 100, group: '素材属性', format: 'raw' },
   { key: 'director', title: '编导', dataIndex: undefined, field: 'director', width: 100, group: '素材属性', format: 'raw' },
@@ -1676,6 +1725,7 @@ const formatMetric = (record: any, col: any) => {
     case 'money':
       return v != null ? `¥${v}` : '-'
     default:
+      if (Array.isArray(v)) return v.length ? v.join('、') : '-'
       return v != null && v !== '' ? v : '-'
   }
 }
@@ -1890,6 +1940,7 @@ const confirmAdsDays = () => {
 
 // 人员信息字段（可逐项编辑）
 const peopleFields = [
+  { key: 'operator', label: '运营', multiple: false },
   { key: 'director', label: '编导', multiple: false },
   { key: 'editor', label: '剪辑', multiple: false },
   { key: 'photographer', label: '摄像', multiple: false },
@@ -1904,7 +1955,20 @@ const personOptions = [
   '许晨', '刘涛', '林峰', '邓超', '高翔', '黄渤', '罗刚', '沈腾', '马丽', '雷佳',
   '徐峥', '周迅', '肖战', '巩俐', '井柏然',
 ]
-// 查询条件下的员工姓名候选（沿用同一份人名 mock）
+// 业务人员候选：保留原员工候选并纳入素材现有人员，确保可查询当前负责人。
+const businessPersonOptions = computed(() => [...new Set([
+  ...personOptions,
+  ...materialList.value.flatMap(item => [item.operator, item.editor, item.photographer, item.director, item.author]),
+].filter(name => name && name !== '-'))])
+
+// 演员优先使用已初始化的档案；未进入过演员管理时使用同源的名字种子，不提前创建核验任务。
+const actorStore = useActorStore()
+const actorOptions = computed(() => [...new Set([
+  ...(actorStore.initialized ? actorStore.profiles.map(profile => profile.name) : mockActorNames),
+  ...materialList.value.flatMap(item => item.actor),
+].filter(Boolean))])
+
+// 查询条件下的员工姓名候选（沿用原查询候选）
 const employeeOptions = personOptions
 // 员工下拉模糊搜索
 const filterEmployeeOption = (input: string, option: { label?: string; value?: string | number }) => {
@@ -2137,9 +2201,12 @@ const conversionGoalOptions = computed(() => {
   ]
 })
 
+const searchTerms = computed(() => parseBatchSearch(searchKeyword.value))
+const customerSubjectTerms = computed(() => parseBatchSearch(searchCustomerSubject.value))
+
 const filteredList = computed(() => {
   return materialList.value.filter(item => {
-    if (searchKeyword.value && !item.name.toLowerCase().includes(searchKeyword.value.toLowerCase())) {
+    if (!matchesMaterialSearch(item, searchTerms.value, customerSubjectTerms.value)) {
       return false
     }
     if (filterAudit.value && item.status !== filterAudit.value) {
@@ -2147,6 +2214,11 @@ const filteredList = computed(() => {
     }
     return true
   })
+})
+
+// 选择范围限定为当前查询结果，跨页选中保留，搜索变化时移除已不符合条件的选中项。
+watch(filteredList, rows => {
+  selectedMaterials.value = retainMatchedSelection(selectedMaterials.value, rows.map(item => item.id))
 })
 
 // 当前页素材列表：按视图模式（grid / list）取对应的分页区间
@@ -2251,6 +2323,26 @@ const handleMoveMaterial = () => {
   showMoveDialog.value = true
 }
 
+const handleBatchUpdatePeople = () => {
+  batchPeopleTargetIds.value = retainMatchedSelection(
+    selectedMaterials.value,
+    filteredList.value.map(item => item.id),
+  )
+  if (!batchPeopleTargetIds.value.length) {
+    Message.warning('请先选择素材')
+    return
+  }
+  showBatchPeopleDialog.value = true
+}
+
+const handleConfirmBatchPeople = (patch: MaterialPeoplePatch) => {
+  if (!batchPeopleTargetIds.value.length || !Object.keys(patch).length) return
+  const changed = applyPeoplePatch(materialList.value, batchPeopleTargetIds.value, patch)
+  if (changed) Message.success(`已更新 ${changed} 条素材的业务人员`)
+  else Message.info('所选素材的业务人员未发生变化')
+  showBatchPeopleDialog.value = false
+}
+
 const handleConfirmPreTest = () => {
   console.log('Create pretest:', preTestForm.value)
   Message.success('提交成功，请您到【素材前测任务】查看任务进度。')
@@ -2306,30 +2398,43 @@ const handleAddFolder = () => {
 }
 
 const handleSearch = () => {
-  console.log('Search:', searchKeyword.value)
+  currentPage.value = 1
+  listCurrent.value = 1
 }
 
+// 单个实时查询、批量确认和清空均返回第一页。
+watch([searchKeyword, searchCustomerSubject], handleSearch)
+
+const resetSearch = () => {
+  searchKeyword.value = ''
+  searchCustomerSubject.value = ''
+  searchResetKey.value += 1
+  filterMedia.value = ''
+  filterAudit.value = ''
+  filterSource.value = ''
+  filterEmployee.value = ''
+  costOp.value = 'gte'
+  costValue.value = undefined
+  costMin.value = undefined
+  costMax.value = undefined
+  filterUsage.value = ''
+  filterEvaluation.value = ''
+  filterCreateRange.value = []
+  filterCostRange.value = []
+  handleSearch()
+}
+
+// 选择全部当前查询结果，包括非当前页；重复点击保持全选。
 const handleSelectAll = () => {
-  if (selectedMaterials.value.length === filteredList.value.length) {
-    selectedMaterials.value = []
-  } else {
-    selectedMaterials.value = filteredList.value.map(item => item.id)
-  }
+  selectedMaterials.value = [...new Set(filteredList.value.map(item => item.id))]
 }
 
-// 仅勾选当前页：本页全部未选 → 全选；本页已全选 → 取消本页勾选；其他页勾选不受影响
+// 全选本页：保留其他页已选项。取消可点击单条复选框或“清除已选”。
 const handleSelectCurrentPage = () => {
-  const pageIds = currentPageItems.value.map((item) => item.id)
-  if (pageIds.length === 0) return
-  const allPageSelected = pageIds.every((id) => selectedMaterials.value.includes(id))
-  if (allPageSelected) {
-    // 取消当前页的勾选
-    selectedMaterials.value = selectedMaterials.value.filter((id) => !pageIds.includes(id))
-  } else {
-    // 合并：保留其他页勾选，补齐当前页
-    const set = new Set([...selectedMaterials.value, ...pageIds])
-    selectedMaterials.value = Array.from(set)
-  }
+  selectedMaterials.value = selectMaterialPage(
+    selectedMaterials.value,
+    currentPageItems.value.map(item => item.id),
+  )
 }
 
 const handleClearSelection = () => {
@@ -2354,7 +2459,10 @@ const handlePageSizeChange = (size: number) => {
 }
 
 const handleSelectionChange = (keys: (string | number)[]) => {
-  selectedMaterials.value = keys as number[]
+  selectedMaterials.value = retainMatchedSelection(
+    keys.map(Number),
+    filteredList.value.map(item => item.id),
+  )
 }
 
 const handleToggleSelect = (item: any) => {
@@ -2854,6 +2962,23 @@ const onSeek = (e: MouseEvent) => {
             color: #86909C;
           }
         }
+
+        .query-primary-row {
+          flex-wrap: wrap;
+          gap: 12px 16px;
+
+          .query-field {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            max-width: 100%;
+
+            .filter-label {
+              flex-shrink: 0;
+              white-space: nowrap;
+            }
+          }
+        }
       }
 
       .material-section {
@@ -2865,11 +2990,15 @@ const onSeek = (e: MouseEvent) => {
           display: flex;
           justify-content: space-between;
           align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
           margin-bottom: 16px;
 
           .button-group {
             display: flex;
-            gap: 3px;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
           }
 
           .section-title {

@@ -69,6 +69,9 @@ const ACTOR_SEEDS: ActorSeed[] = [
 ]
 
 
+/** 仅提供演员名称候选，供素材人员编辑使用，无需生成核验记录。 */
+export const mockActorNames: readonly string[] = ACTOR_SEEDS.map(actor => actor.name)
+
 /** 核验批次编号 */
 export const BATCH_CODES = [
   'PS-261218-03',
